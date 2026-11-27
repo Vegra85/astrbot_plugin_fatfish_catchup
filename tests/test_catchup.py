@@ -21,6 +21,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
+# 插件版本号读 metadata.yaml（统一做法六.5：单测里不写死版本号，升版本不用改单测）
+VER = next((ln.split(":", 1)[1].strip().strip("\"'").lstrip("vV") for ln in (ROOT / "metadata.yaml").read_text(encoding="utf-8").splitlines()
+            if ln.startswith("version:")), "0.0.0")
 sys.path.insert(0, str(ROOT))
 P = importlib.import_module("core.pick")
 T = importlib.import_module("core.track")
@@ -221,9 +224,9 @@ tr = T.Tracker({}, clock=lambda: clock[0])
 tr.log_outage({"kind": "restart", "from": NOW - 25 * 60, "to": NOW - 2 * 60, "at": NOW - 60,
                "units": [{"where": "私聊 阿木", "n": 2}, {"where": "群 7001 小橙", "n": 1}], "skipped": {"太久以前": 1}})
 conf = {"max_age_min": 120, "max_lines": 5, "private": True, "group": True, "gap_sec": 5.0, "model_fail": True, "max_convs": 10}
-st = N.status_text(tr, conf, NOW, TZ, "0.1.0")
+st = N.status_text(tr, conf, NOW, TZ, VER)
 check("AstrBot 重启，13:35–13:58（23 分钟）" in st and "私聊 阿木（2 条）" in st and "太久以前 1 条" in st, "/补回：最近一次掉线多久、补了哪些对话、没补的", st)
-check("还没掉过线" in N.status_text(T.Tracker({}), conf, NOW, TZ, "0.1.0"), "没掉过线：说一声")
+check("还没掉过线" in N.status_text(T.Tracker({}), conf, NOW, TZ, VER), "没掉过线：说一声")
 
 print("\n[G v0.1.0 复查的回退测试]")
 # 8 指令不补、不拼

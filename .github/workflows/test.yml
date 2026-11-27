@@ -1,0 +1,711 @@
+# 鱼力max 插件统一 CI —— 每个插件仓库放一份：.github/workflows/test.yml（9 个仓库内容完全一样，不用改）
+#
+# 四个任务：
+#   contract  契约检查：metadata.yaml / _conf_schema.json / i18n / 面板页 / 版本号一致 / 市场下载包体积（几秒，不装 AstrBot）
+#   unit      单测：tests/test_*.py（自带 check() 的脚本，不是 pytest），Python 3.10 / 3.11 / 3.12，外加 Windows + 3.12；
+#             不装 AstrBot，只补装测试要用的 Pillow（AstrBot 本来就带）和 tzdata（Windows 上的 zoneinfo 没有时区数据）
+#   e2e       端到端：tests/e2e*.py，真 AstrBot 4.29.4（正式版）和 4.30.0b2（测试版）+ 假 NapCat + 假模型，一律加 --alone
+#   family    可选：把另外 8 个鱼力max 插件拉到旁边一起装，再跑一遍 e2e（每周一次，或手动运行时勾选），不挡合并
+#
+# 本地 / WSL 复现 e2e（AstrBot 4.29 起 PyPI 包要求 Python ≥ 3.12）：
+#   python3.12 -m venv ~/ab-4.29.4   && ~/ab-4.29.4/bin/pip install "AstrBot==4.29.4"
+#   python3.12 -m venv ~/ab-4.30.0b2 && ~/ab-4.30.0b2/bin/pip install "AstrBot==4.30.0b2"
+#   cd astrbot_plugin_fatfish_xxx
+#   export PATH=~/ab-4.29.4/bin:$PATH
+#   for f in tests/e2e*.py; do python "$f" --alone; done
+#   测哪个版本，就把那个 venv 的 bin 放到 PATH 最前、再用它的 python 跑：只换 python 不改 PATH 会混用两个版本
+#   （有的脚本只认 PATH 里的 astrbot 命令，有的先认 python 旁边的）
+#   机器忙（好几个测试一起跑）时加 E2E_SLOW=2：e2e 脚本里的等待时间乘这个数（CI 里固定是 2）
+#   PyPI 上没有某个版本时：pip install "AstrBot @ git+https://github.com/AstrBotDevs/AstrBot.git@v4.30.0-beta.2"
+#   插件目录名必须等于 metadata.yaml 的 name（e2e 按目录名找配置文件和 plugin_data）
+#
+# 要改的只有两处：4.30 正式版发了以后，把 e2e 和 family 的 matrix 里 4.30.0b2 那一行换成 4.30.0；
+# 想让测试版那一路暂时不挡合并：仓库 Settings → Variables 加 BETA_E2E_SOFT = true（4.30 的兼容改完就删掉）。
+
+name: test
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: "也跑「和另外 8 个鱼力max 插件一起装」的 e2e"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 19 * * 0"  # 每周一 03:17（北京时间）：盯兄弟插件和 AstrBot 的变化
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # e2e 脚本里的等待时间乘这个数：GitHub 的机器比本机慢（认 AI 的脚本已经认它，别的脚本这一轮补上；没补的会忽略它）
+  E2E_SLOW: "2"
+  # 要额外参数才能跑的 e2e（活人感的 e2e_ext.py 要 --ext 第三方插件目录），CI 不跑；空格分隔
+  E2E_SKIP: "e2e_ext.py"
+  # family 任务要拉的兄弟插件（astrbot_plugin_fatfish_ 后面那段）
+  FAMILY: "aiguard alive catchup court groupadmin memhyg promise seememe sticker"
+
+jobs:
+  contract:
+    name: 契约检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 装 PyYAML（AstrBot 读 metadata.yaml 用的也是它）
+        run: python -m pip install --quiet "PyYAML>=6.0"
+
+      - name: metadata / 配置表 / i18n / 面板页 / 版本号一致
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          ROOT = Path(".").resolve()
+          ERR, WARN, NOTE = [], [], []
+
+
+          def err(msg, f="", line=None):
+              ERR.append((f, line, msg))
+
+
+          def warn(msg, f="", line=None):
+              WARN.append((f, line, msg))
+
+
+          def note(msg, f="", line=None):
+              NOTE.append((f, line, msg))
+
+
+          def norm(v):
+              return str(v or "").strip().lstrip("vV")
+
+
+          TYPES = {"int", "float", "bool", "string", "text", "list", "file", "object", "template_list", "dict"}
+          PYT = {"int": (int,), "float": (int, float), "bool": (bool,), "string": (str,), "text": (str,), "list": (list,),
+                 "file": (list,), "object": (dict,), "template_list": (list,), "dict": (dict,)}
+          # 没写 default 时 AstrBot 按类型补的值（两版 astrbot/core/config/default.py 的 DEFAULT_VALUE_MAP）
+          TYPE_DEFAULT = {"int": 0, "float": 0.0, "bool": False, "string": "", "text": "", "list": [], "file": [],
+                          "object": {}, "template_list": [], "dict": {}}
+          SPECIAL = {"select_provider", "select_provider_tts", "select_provider_stt", "select_persona",
+                     "select_knowledgebase", "sender_id", "umo"}
+          CATS = {"utility", "ai_context", "entertainment", "game", "media", "productivity", "integration",
+                  "platform_adapter", "provider_adapter", "other"}
+          HEAVY = ("torch", "tensorflow", "onnxruntime", "transformers", "sentence-transformers", "sentence_transformers")
+          MISSING = object()
+
+
+          def load_meta(p):
+              text = p.read_text(encoding="utf-8-sig")
+              try:
+                  import yaml  # AstrBot 自己也是 yaml.safe_load
+                  d = yaml.safe_load(text)
+                  return d if isinstance(d, dict) else {}
+              except ImportError:
+                  pass
+              d, key = {}, None  # 没装 PyYAML 时的简易读法（只认 key: value 和 "  - 项"）
+              for raw in text.splitlines():
+                  if not raw.strip() or raw.lstrip().startswith("#"):
+                      continue
+                  m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*(?:\s#.*)?$", raw)
+                  if m:
+                      key, val = m.group(1), m.group(2)
+                      d[key] = val.strip("\"'") if val else []
+                      continue
+                  m = re.match(r"^\s+-\s*(.*?)\s*$", raw)
+                  if m and key and isinstance(d.get(key), list):
+                      d[key].append(m.group(1).strip("\"'"))
+              return d
+
+
+          # ── metadata.yaml ──
+          mp = next((ROOT / n for n in ("metadata.yaml", "metadata.yml") if (ROOT / n).is_file()), None)
+          meta = load_meta(mp) if mp else {}
+          if not meta:
+              err("没有 metadata.yaml，或者读不懂", "metadata.yaml")
+          if "desc" not in meta and "description" in meta:
+              meta["desc"] = meta["description"]
+          for k in ("name", "desc", "version", "author"):
+              if not isinstance(meta.get(k), str) or not meta[k].strip():
+                  err(f"缺必填字段 {k}（AstrBot 会拒绝加载）", "metadata.yaml")
+          name, ver = str(meta.get("name") or ""), str(meta.get("version") or "")
+          if name and not re.fullmatch(r"[A-Za-z0-9_]+", name):
+              err(f"name「{name}」只能用字母、数字、下划线", "metadata.yaml")
+          if ver and not re.fullmatch(r"v\d+\.\d+\.\d+", ver):
+              err(f"version「{ver}」要写成 vX.Y.Z（鱼力max 统一写法）", "metadata.yaml")
+          av = str(meta.get("astrbot_version") or "")
+          if not av:
+              warn("没写 astrbot_version", "metadata.yaml")
+          elif "v" in av.lower():
+              err(f"astrbot_version「{av}」不要带 v（PEP 440 写法，比如 >=4.29,<5）", "metadata.yaml")
+          cat = meta.get("category")
+          if cat in (None, "", []):
+              warn("没写 category（4.30 的市场按它分类）", "metadata.yaml")
+          elif not re.fullmatch(r"[a-z0-9][a-z0-9_]*", str(cat)):
+              err(f"category「{cat}」不是分类 ID：要写 ai_context / utility 这种小写英文，中文 4.30 市场认不出", "metadata.yaml")
+          elif cat not in CATS:
+              warn(f"category「{cat}」不在官方推荐的分类 ID 里，市场源没定义它就不显示", "metadata.yaml")
+          tags = meta.get("tags")
+          if tags not in (None, "") and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
+              err("tags 要是字符串列表", "metadata.yaml")
+          elif isinstance(tags, list) and not 3 <= len(tags) <= 6:
+              warn(f"tags 有 {len(tags)} 个，约定 3～6 个", "metadata.yaml")
+          sd = str(meta.get("short_desc") or "")
+          if not sd:
+              warn("没写 short_desc：市场卡片会显示整段 desc", "metadata.yaml")
+          elif len(sd) > 30:
+              warn(f"short_desc 有 {len(sd)} 个字，约定 30 字以内", "metadata.yaml")
+          if "views" in meta or "pages" in meta:
+              err("别在 metadata.yaml 里声明 views / pages：页面靠 views/<名>/index.html 自动发现；"
+                  "4.30 按 ViewSpec 严格校验，写错一个字段整份 metadata 作废", "metadata.yaml")
+          if "support_platforms" in meta and not isinstance(meta["support_platforms"], list):
+              err("support_platforms 要是列表", "metadata.yaml")
+
+          # ── 版本号一致：metadata / main.py / CHANGELOG / README / 标签 ──
+          mpy = ROOT / "main.py"
+          m = re.search(r"(?m)^VERSION\s*=\s*[\"']([^\"']+)[\"']", mpy.read_text(encoding="utf-8")) if mpy.is_file() else None
+          if not m:
+              warn("main.py 里没有 VERSION = \"…\"（面板和指令显示版本要用）", "main.py")
+          elif ver and norm(m.group(1)) != norm(ver):
+              err(f"VERSION = {m.group(1)}，metadata.yaml 是 {ver}", "main.py")
+          cl = ROOT / "CHANGELOG.md"
+          if not cl.is_file():
+              err("没有 CHANGELOG.md", "CHANGELOG.md")
+          else:
+              mm = re.search(r"(?m)^##\s+(v?\d+\.\d+\.\d+)\s*[（(](\d{4}-\d{2}-\d{2})[）)]", cl.read_text(encoding="utf-8"))
+              if not mm:
+                  err("第一节标题要写成「## vX.Y.Z（YYYY-MM-DD）」", "CHANGELOG.md")
+              elif ver and norm(mm.group(1)) != norm(ver):
+                  err(f"最新一节是 {mm.group(1)}，metadata.yaml 是 {ver}", "CHANGELOG.md")
+          rd = ROOT / "README.md"
+          if not rd.is_file():
+              err("没有 README.md", "README.md")
+          else:
+              rt = rd.read_text(encoding="utf-8")
+              for x in re.findall(r"v?(\d+\.\d+\.\d+)\s*试用版", rt):
+                  if ver and norm(x) != norm(ver):
+                      err(f"写着「{x} 试用版」，metadata.yaml 是 {ver}", "README.md")
+              # 像 QQ 号 / 群号的长数字：只报第几行、几位、开头两位，原数字不进日志和 PR 注释
+              # 「反馈」一节里的（作者定的公开反馈群号放这里）只记一条 notice，别处的是 warning
+              hits, sec = [], ""
+              for no, line in enumerate(rt.splitlines(), 1):
+                  if line.startswith("## "):
+                      sec = line[3:]
+                  for x in sorted(set(re.findall(r"(?<![\d.])[1-9]\d{5,10}(?![\d.])", line))):
+                      if not re.fullmatch(r"[1-9]0+", x):
+                          hits.append((no, x, "反馈" in sec))
+              for no, x, fb in hits[:6]:
+                  shown_as = f"{x[:2]}{'*' * (len(x) - 2)}"
+                  if fb:
+                      note(f"「反馈」一节第 {no} 行有一个 {len(x)} 位数字（{shown_as}）：是作者定的公开反馈群号就不用管", "README.md", no)
+                  else:
+                      warn(f"第 {no} 行有一个 {len(x)} 位数字（{shown_as}），像 QQ 号 / 群号：确认是编的或已打码"
+                           "（只有作者定的公开反馈群号可以出现，而且只放「反馈」一节）", "README.md", no)
+              if len(hits) > 6:
+                  warn(f"还有 {len(hits) - 6} 处这样的长数字没列出来", "README.md")
+              for no, line in enumerate(rt.splitlines(), 1):
+                  if re.search(r"!\[[^\]]*\]\((?!https?://)[^)]+\)", line):
+                      warn("图用了相对路径：AstrBot WebUI 读的是本地 README，相对路径的图显示不出来；"
+                           "写成 https://github.com/<作者>/<仓库>/raw/main/docs/xxx.png", "README.md", no)
+          if os.environ.get("GITHUB_REF_TYPE") == "tag":
+              tag = os.environ.get("GITHUB_REF_NAME", "")
+              if tag != ver:
+                  err(f"标签 {tag} 跟 metadata.yaml 的 version {ver} 不一样")
+
+          # ── _conf_schema.json ──
+          schema, shown = {}, []
+          sp = ROOT / "_conf_schema.json"
+          if sp.is_file():
+              try:
+                  schema = json.loads(sp.read_text(encoding="utf-8-sig"))
+              except Exception as e:  # noqa: BLE001
+                  err(f"不是合法 JSON：{e}", "_conf_schema.json")
+          F = "_conf_schema.json"
+          obvious = []
+
+
+          def default_of(items, key):
+              """condition 里的键在同一层（可以顺着「同组键.子键」往下）的默认值；没写 default 按类型补（跟 AstrBot 一样）"""
+              cur, parts = items, str(key).split(".")
+              for i, part in enumerate(parts):
+                  node = cur.get(part) if isinstance(cur, dict) else None
+                  if not isinstance(node, dict):
+                      return MISSING
+                  if i == len(parts) - 1:
+                      return node["default"] if "default" in node else TYPE_DEFAULT.get(node.get("type"), MISSING)
+                  if node.get("type") != "object":
+                      return MISSING
+                  cur = node.get("items") or {}
+              return MISSING
+
+
+          def same(a, b):
+              """照 WebUI 的 !== 比：true 不等于 1，也不等于 "true"；1 等于 1.0"""
+              if isinstance(a, bool) or isinstance(b, bool):
+                  return isinstance(a, bool) and isinstance(b, bool) and a == b
+              if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+                  return a == b
+              if isinstance(a, (list, dict)) or isinstance(b, (list, dict)):
+                  return False
+              return type(a) is type(b) and a == b
+
+
+          def walk(items, path, visible):
+              if not isinstance(items, dict):
+                  err(f"{path or '最外层'}：items 要是对象", F)
+                  return
+              for k, v in items.items():
+                  p = path + k
+                  if not isinstance(v, dict):
+                      err(f"{p}：每一项都要是对象", F)
+                      continue
+                  t = v.get("type")
+                  if t not in TYPES:
+                      err(f"{p}：type「{t}」AstrBot 不认（只有 {'/'.join(sorted(TYPES))}），插件会加载失败", F)
+                      continue
+                  if k == "hint":
+                      err(f"{p}：配置项不能叫 hint（WebUI 会把它当提示藏掉）", F)
+                  if "default" in v:
+                      dv = v["default"]
+                      if not isinstance(dv, PYT[t]) or (t in ("int", "float") and isinstance(dv, bool)):
+                          err(f"{p}：default 的类型跟 type={t} 对不上", F)
+                  if t != "object" and not v.get("description"):
+                      warn(f"{p}：没有 description（WebUI 只显示键名）", F)
+                  if len(str(v.get("hint") or "")) > 120:
+                      warn(f"{p}：hint 有 {len(str(v.get('hint')))} 个字，约定 120 字以内（细节写 README）", F)
+                  if v.get("obvious_hint") and not v.get("hint"):
+                      warn(f"{p}：写了 obvious_hint 却没有 hint（WebUI 只在两个都有时才显示「‼️」）", F)
+                  s = v.get("_special")
+                  if s is not None and s not in SPECIAL:
+                      warn(f"{p}：_special「{s}」不是官方给插件用的那几个，可能只显示成普通输入框", F)
+                  opts = v.get("options")
+                  if opts is not None:
+                      if not isinstance(opts, list) or not opts:
+                          err(f"{p}：options 要是非空列表", F)
+                      else:
+                          for fld in ("labels", "subtitles"):
+                              if isinstance(v.get(fld), list) and len(v[fld]) > len(opts):
+                                  err(f"{p}：{fld} 比 options 还多", F)
+                          if t == "string" and "default" in v and v["default"] not in opts:
+                              err(f"{p}：default 不在 options 里", F)
+                  sl = v.get("slider")
+                  if sl is not None:
+                      if t not in ("int", "float"):
+                          err(f"{p}：slider 只能用在 int / float 上", F)
+                      elif not isinstance(sl, dict) or not all(isinstance(sl.get(x), (int, float)) for x in ("min", "max")):
+                          err(f"{p}：slider 要写 min / max", F)
+                      elif isinstance(v.get("default"), (int, float)) and not sl["min"] <= v["default"] <= sl["max"]:
+                          err(f"{p}：default 不在滑块的 min～max 里", F)
+                  if v.get("collapsed") and t != "object":
+                      warn(f"{p}：collapsed 只对分组（object）有用", F)
+                  if k == "show_advanced" and (t != "bool" or v.get("default") is not False):
+                      err(f"{p}：show_advanced 要是 bool、默认 false", F)
+                  vis = visible and not v.get("invisible")
+                  cond = v.get("condition")
+                  if cond is not None:
+                      if not isinstance(cond, dict) or not cond:
+                          err(f"{p}：condition 要是非空对象", F)
+                      else:
+                          for ck, cv in cond.items():
+                              dv = default_of(items, ck)
+                              if dv is MISSING:
+                                  err(f"{p}：condition 里的「{ck}」不在同一层（AstrBot 只在同一层找，找不到就永远不显示）", F)
+                                  vis = False
+                              elif not same(dv, cv):
+                                  vis = False
+                  if vis and v.get("obvious_hint") and v.get("hint"):
+                      obvious.append(p)
+                  if t == "object":
+                      if not isinstance(v.get("items"), dict):
+                          err(f"{p}：object 要有 items", F)
+                          continue
+                      walk(v["items"], p + ".", vis)
+                  elif vis and k != "show_advanced":
+                      shown.append(p)
+
+
+          if schema:
+              walk(schema, "", True)
+              if len(shown) > 8:
+                  warn(f"新手默认能看到 {len(shown)} 项（不算 show_advanced，约定不超过 8 项）：{'、'.join(shown[:10])}{' …' if len(shown) > 10 else ''}", F)
+              if len(obvious) > 3:
+                  warn(f"默认能看到的项里 obvious_hint 用了 {len(obvious)} 处（约定不超过 3 处，多了就不醒目了）", F)
+
+          # ── 面板页 ──
+          views = []
+          if (ROOT / "views").is_dir():
+              views = sorted(d.name for d in (ROOT / "views").iterdir() if (d / "index.html").is_file())
+          if (ROOT / "pages").is_dir():
+              warn("页面放 views/ 就行（pages/ 是旧别名）", "pages/")
+          node = shutil.which("node")
+          for vn in views:
+              vf = f"views/{vn}/index.html"
+              html = (ROOT / "views" / vn / "index.html").read_text(encoding="utf-8")
+              if re.search(r"<(?:script|link|img)\b[^>]*\b(?:src|href)\s*=\s*[\"']?(?:https?:)?//", html, re.I):
+                  err("引用了外网的脚本 / 样式 / 图片：离线用不了，还会把管理员的 IP 发给别人", vf)
+              if "AstrBotPluginView" not in html and "AstrBotPluginPage" not in html:
+                  warn("没用 window.AstrBotPluginView（两个版本都有的桥）", vf)
+              if not node:
+                  continue
+              with tempfile.TemporaryDirectory() as td:
+                  for i, (attrs, body) in enumerate(re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.S | re.I)):
+                      if "src=" in attrs.lower() or not body.strip():
+                          continue
+                      fp = Path(td) / f"s{i}.{'mjs' if 'module' in attrs.lower() else 'js'}"
+                      fp.write_text(body, encoding="utf-8")
+                      r = subprocess.run([node, "--check", str(fp)], capture_output=True, text=True)
+                      if r.returncode:
+                          err(f"第 {i + 1} 段 <script> 语法错误：{(r.stderr or '').strip()[:300]}", vf)
+
+          # ── i18n ──
+          idir = ROOT / ".astrbot-plugin" / "i18n"
+          if not idir.is_dir():
+              warn("没有 .astrbot-plugin/i18n/：WebUI 里插件页标题会显示成目录名「panel」", ".astrbot-plugin/i18n/")
+          else:
+              ATTRS = {"description", "hint", "labels", "subtitles", "templates", "name"}
+
+              def nodots(o, path, fn):
+                  if isinstance(o, dict):
+                      for k, val in o.items():
+                          if "." in str(k):
+                              err(f"键「{path}{k}」带点号（AstrBot 只认嵌套写法）", fn)
+                          nodots(val, f"{path}{k}.", fn)
+
+              def cfg(o, sch, path, fn):
+                  if not isinstance(o, dict):
+                      return
+                  for k, val in o.items():
+                      if k in ATTRS:
+                          continue
+                      if not isinstance(sch, dict) or k not in sch:
+                          err(f"config.{path}{k} 在 _conf_schema.json 里没有（改了键名忘了改翻译？）", fn)
+                          continue
+                      if isinstance(val, dict) and sch[k].get("type") == "object":
+                          cfg(val, sch[k].get("items") or {}, f"{path}{k}.", fn)
+
+              # zh-CN / en-US 必须有；ja-JP / ru-RU 只要面板标题（4.29.4 的插件卡片只查当前语言，没有就显示「panel」）
+              locs = {"zh-CN": True, "en-US": True, "ja-JP": False, "ru-RU": False}
+              locs.update({p.stem: False for p in idir.glob("*.json") if p.stem not in locs})
+              for loc, must in locs.items():
+                  fp = idir / f"{loc}.json"
+                  fn = f".astrbot-plugin/i18n/{loc}.json"
+                  if not fp.is_file():
+                      if must:
+                          warn("没有这个语言文件", fn)
+                      elif views:
+                          warn(f"没有 {loc}.json：4.29.4 上这个语言的界面里插件页标题显示成「panel」（只写面板标题就够）", fn)
+                      continue
+                  try:
+                      d = json.loads(fp.read_text(encoding="utf-8-sig"))
+                  except Exception as e:  # noqa: BLE001
+                      err(f"不是合法 JSON：{e}", fn)
+                      continue
+                  if not isinstance(d, dict):
+                      err("最外层要是对象", fn)
+                      continue
+                  nodots(d, "", fn)
+                  for vn in views:
+                      for pre in ("views", "pages"):
+                          if not ((d.get(pre) or {}).get(vn) or {}).get("title"):
+                              warn(f"没给 {pre}.{vn}.title（4.29.4 的插件卡片读 pages.，4.30 先读 views.）", fn)
+                  cfg(d.get("config"), schema, "", fn)
+
+          # ── 依赖 / 打包 ──
+          rq = ROOT / "requirements.txt"
+          if rq.is_file():
+              for line in rq.read_text(encoding="utf-8").splitlines():
+                  s = line.split("#", 1)[0].strip()
+                  if not s:
+                      continue
+                  if any(s.lower().startswith(h) for h in HEAVY):
+                      warn(f"「{s}」是重依赖（装起来几百 MB），先问过作者、写清收益", "requirements.txt")
+                  if not re.search(r"[<>=~!]=?", s.split(";")[0]):
+                      warn(f"「{s}」没写版本下限", "requirements.txt")
+          ga = ROOT / ".gitattributes"
+          if not ga.is_file() or not re.search(r"(?m)^\s*/?tests/?\s+export-ignore", ga.read_text(encoding="utf-8")):
+              warn("没写「tests/ export-ignore」：市场下载包会带上测试", ".gitattributes")
+
+
+          def esc(s):
+              return str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def where(f, line):
+              bits = ([f"file={f}"] if f else []) + ([f"line={line}"] if f and line else [])
+              return " " + ",".join(bits) if bits else ""
+
+
+          for f, line, msg in NOTE:
+              print(f"::notice{where(f, line)}::{esc(msg)}")
+          for f, line, msg in WARN:
+              print(f"::warning{where(f, line)}::{esc(msg)}")
+          for f, line, msg in ERR:
+              print(f"::error{where(f, line)}::{esc(msg)}")
+          print(f"契约检查：{len(ERR)} 个错误、{len(WARN)} 个提醒、{len(NOTE)} 条备注（{name} {ver}；新手默认能看到 {len(shown)} 项配置）")
+          sys.exit(1 if ERR else 0)
+          PY
+
+      - name: 市场下载包不超过 16MB（按 .gitattributes 的 export-ignore 打包）
+        run: |
+          git archive --format=zip -o "$RUNNER_TEMP/pkg.zip" HEAD
+          size=$(stat -c %s "$RUNNER_TEMP/pkg.zip")
+          echo "市场下载包约 $((size / 1024)) KB"
+          if unzip -l "$RUNNER_TEMP/pkg.zip" | grep -qE '[[:space:]]tests/'; then
+            echo "::warning::下载包里带着 tests/（.gitattributes 加一行：tests/ export-ignore）"
+          fi
+          if [ "$size" -ge $((16 * 1024 * 1024)) ]; then
+            echo "::error::下载包超过 16MB，插件市场会拒收"
+            exit 1
+          fi
+
+  unit:
+    name: 单测 · Python ${{ matrix.python }} · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["ubuntu-latest"]
+        python: ["3.10", "3.11", "3.12"]
+        include:
+          - os: "windows-latest"
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: 装插件自己的依赖（有 requirements.txt 才装）
+        run: |
+          if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
+
+      - name: 装单测要用的库（只给测试用，不进插件的 requirements.txt）
+        run: |
+          # Pillow：AstrBot 本来就带（pillow>=11.2.1），插件运行时一定有；表情包懂你的单测拿它画测试图
+          # tzdata：Windows 上的 Python 不带时区数据，没有它 ZoneInfo("Asia/Shanghai") 认不出来
+          python -m pip install "pillow>=11.2.1" tzdata
+          if [ -f tests/requirements.txt ]; then python -m pip install -r tests/requirements.txt; fi
+
+      - name: 语法检查（每个 .py 在这个 Python 版本上都能编译）
+        run: python -m compileall -q .
+
+      - name: 跑 tests/test_*.py（每个文件自己打印「过 / 没过」，有没过的退出码是 1）
+        run: |
+          shopt -s nullglob
+          fail=0; n=0
+          for f in tests/test_*.py; do
+            n=$((n + 1))
+            echo "::group::$f"
+            if python "$f"; then
+              echo "过：$f"
+            else
+              fail=$((fail + 1))
+              echo "::error title=单测没过::$f（Python ${{ matrix.python }}，${{ matrix.os }}）"
+            fi
+            echo "::endgroup::"
+          done
+          echo "跑了 $n 个单测文件，没过 $fail 个"
+          test "$n" -gt 0 && test "$fail" -eq 0
+
+  e2e:
+    name: e2e · AstrBot ${{ matrix.astrbot.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    continue-on-error: ${{ matrix.astrbot.beta && vars.BETA_E2E_SOFT == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        astrbot:
+          - id: "4.29.4"
+            label: "4.29.4 正式版"
+            pip: "AstrBot==4.29.4"
+            git: "v4.29.4"
+            beta: false
+          - id: "4.30.0b2"
+            label: "4.30.0b2 测试版"
+            pip: "AstrBot==4.30.0b2"
+            git: "v4.30.0-beta.2"
+            beta: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"  # AstrBot 4.29 起要求 Python ≥ 3.12
+
+      - name: 装 AstrBot ${{ matrix.astrbot.id }}（单独的虚拟环境）
+        run: |
+          python -m venv "$RUNNER_TEMP/astrbot"
+          AB="$RUNNER_TEMP/astrbot/bin/python"
+          "$AB" -m pip install --upgrade pip
+          if ! "$AB" -m pip install "${{ matrix.astrbot.pip }}"; then
+            echo "::warning::PyPI 上装不了 ${{ matrix.astrbot.pip }}，改从 GitHub 标签 ${{ matrix.astrbot.git }} 装（没有打包好的 WebUI，不影响 e2e）"
+            "$AB" -m pip install "AstrBot @ git+https://github.com/AstrBotDevs/AstrBot.git@${{ matrix.astrbot.git }}"
+          fi
+          if [ -f requirements.txt ]; then "$AB" -m pip install -r requirements.txt; fi
+          # 只读包的版本号，不 import astrbot.core：那会在当前目录（仓库检出目录）建 data/、写 cmd_config.json、开 SQLite，
+          # 下一步会被一起拷进插件目录
+          "$AB" -c "import importlib.metadata as m; print('装好的 AstrBot：', m.version('AstrBot'))"
+          echo "$RUNNER_TEMP/astrbot/bin" >> "$GITHUB_PATH"
+
+      - name: 插件放进一个干净的文件夹（文件夹名 = metadata.yaml 的 name，旁边没有别的插件）
+        id: src
+        run: |
+          NAME=$(grep -m1 -oP '^name:\s*["\x27]?\K[A-Za-z0-9_]+' metadata.yaml)
+          test -n "$NAME"
+          DEST="$RUNNER_TEMP/src/$NAME"
+          rm -rf "$RUNNER_TEMP/src"
+          mkdir -p "$DEST"
+          tar --exclude=./.git -cf - . | tar -xf - -C "$DEST"
+          echo "dir=$DEST" >> "$GITHUB_OUTPUT"
+
+      - name: 跑 tests/e2e*.py（--alone：不装兄弟插件；假 NapCat、假模型都在脚本里）
+        working-directory: ${{ steps.src.outputs.dir }}
+        env:
+          TMPDIR: ${{ runner.temp }}/e2e-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          shopt -s nullglob
+          fail=0; n=0
+          for f in tests/e2e*.py; do
+            b=$(basename "$f")
+            case " $E2E_SKIP " in *" $b "*) echo "跳过 $b（要额外参数，CI 不跑）"; continue;; esac
+            n=$((n + 1))
+            echo "::group::$b"
+            if timeout 1500 python "$f" --alone; then
+              echo "过：$b"
+            else
+              fail=$((fail + 1))
+              echo "::error title=e2e 没过::$b（AstrBot ${{ matrix.astrbot.label }}）"
+            fi
+            echo "::endgroup::"
+          done
+          echo "跑了 $n 个 e2e 文件，没过 $fail 个"
+          test "$n" -gt 0 && test "$fail" -eq 0
+
+      - name: 没过时上传 AstrBot 日志（测试里的号码和名字都是编的）
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs-${{ matrix.astrbot.id }}
+          path: ${{ runner.temp }}/e2e-tmp/**/astrbot_stdout.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  family:
+    name: e2e · 和兄弟插件一起装 · AstrBot ${{ matrix.astrbot.label }}
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.family)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        astrbot:
+          - id: "4.29.4"
+            label: "4.29.4 正式版"
+            pip: "AstrBot==4.29.4"
+            git: "v4.29.4"
+          - id: "4.30.0b2"
+            label: "4.30.0b2 测试版"
+            pip: "AstrBot==4.30.0b2"
+            git: "v4.30.0-beta.2"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 装 AstrBot ${{ matrix.astrbot.id }}
+        run: |
+          python -m venv "$RUNNER_TEMP/astrbot"
+          AB="$RUNNER_TEMP/astrbot/bin/python"
+          "$AB" -m pip install --upgrade pip
+          if ! "$AB" -m pip install "${{ matrix.astrbot.pip }}"; then
+            "$AB" -m pip install "AstrBot @ git+https://github.com/AstrBotDevs/AstrBot.git@${{ matrix.astrbot.git }}"
+          fi
+          if [ -f requirements.txt ]; then "$AB" -m pip install -r requirements.txt; fi
+          echo "$RUNNER_TEMP/astrbot/bin" >> "$GITHUB_PATH"
+
+      - name: 本插件和另外 8 个鱼力max 插件放在同一个文件夹里
+        id: src
+        run: |
+          NAME=$(grep -m1 -oP '^name:\s*["\x27]?\K[A-Za-z0-9_]+' metadata.yaml)
+          test -n "$NAME"
+          SRC="$RUNNER_TEMP/src"
+          rm -rf "$SRC"
+          mkdir -p "$SRC/$NAME"
+          tar --exclude=./.git -cf - . | tar -xf - -C "$SRC/$NAME"
+          for p in $FAMILY; do
+            n="astrbot_plugin_fatfish_$p"
+            if [ "$n" = "$NAME" ]; then continue; fi
+            if git clone --quiet --depth 1 "https://github.com/${{ github.repository_owner }}/$n.git" "$SRC/$n"; then
+              rm -rf "$SRC/$n/.git"
+              if [ -f "$SRC/$n/requirements.txt" ]; then python -m pip install -r "$SRC/$n/requirements.txt"; fi
+            else
+              echo "::warning::拉不到 $n，这一轮不装它"
+            fi
+          done
+          echo "dir=$SRC/$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: 跑 tests/e2e*.py（不加 --alone：旁边有的兄弟插件一起装；表情包懂你用 --together 换成真的兄弟插件）
+        working-directory: ${{ steps.src.outputs.dir }}
+        env:
+          TMPDIR: ${{ runner.temp }}/e2e-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          shopt -s nullglob
+          fail=0; n=0
+          for f in tests/e2e*.py; do
+            b=$(basename "$f")
+            case " $E2E_SKIP " in *" $b "*) continue;; esac
+            n=$((n + 1))
+            echo "::group::$b"
+            if timeout 2400 python "$f" --together; then
+              echo "过：$b"
+            else
+              fail=$((fail + 1))
+              echo "::error title=一起装的 e2e 没过::$b（AstrBot ${{ matrix.astrbot.label }}）"
+            fi
+            echo "::endgroup::"
+          done
+          echo "跑了 $n 个 e2e 文件，没过 $fail 个"
+          test "$n" -gt 0 && test "$fail" -eq 0
+
+      - name: 没过时上传 AstrBot 日志
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: family-logs-${{ matrix.astrbot.id }}
+          path: ${{ runner.temp }}/e2e-tmp/**/astrbot_stdout.log
+          if-no-files-found: ignore
+          retention-days: 7

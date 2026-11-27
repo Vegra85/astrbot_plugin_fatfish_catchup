@@ -17,13 +17,19 @@
   F 管理员 /补回 现在：手动补一次（没收到过的私聊补上）；普通人没权限
   G 面板接口；存档在 plugin_data；整个过程没有 Traceback
   H 跟别的鱼力max 插件一起装（旁边有它们的源码才测）：
-    群管说了算让一个群静音着 → 那个群掉线时 @ 它的先不补（问了它的公开方法 may_speak）；
+    群管说了算让一个群静音着 → 那个群掉线时 @ 它的先不补（问了它的公开方法 may_speak），进「延后」、不调模型；
     再装上活人感：模型出错时活人感的兜底把报错拦下（私聊换成一句系统提示、群里不发）→ 照样记成没回上 →
-    这个群别人回上了 → 补群里那句（@ 他）；私聊那人又来找它 → 并进那一轮（活人感发的系统提示不算回过他）
+    这个群别人回上了 → 补群里那句（@ 他）；私聊那人又来找它 → 并进那一轮（活人感发的系统提示不算回过他）；
+    群主解除静音 → 延后的那句 60 秒内补上；活人感免打扰时段 + 「免打扰时被 @ 也不回」→ 群里的补回也延后，关掉免打扰以后补上
   I 面板里改配置（热重载）：不跑开机补回；关掉「模型出错没回上的也补」以后出错的不记、不补
+  J 默认配置：全局故障（402 欠费）别的会话回上一句 → 跨会话补；补回那一轮又出错 → 不发进群、不 @
+  最后两条（统一做法五.2）：日志里没有本插件的 Traceback；隐私守护（本插件的日志行、它发出去的每一条、面板 state / doctor / spend
+      的 JSON 里没有测试号码和名字）
+  别的几样（体检、演习、会话开关、撤回、流式、引用 / 带图、串行派发、被杀、热重载补到一半…）在 tests/e2e_rules.py、tests/e2e_dispatch.py
 用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep] [--alone（不装别的插件）] [--sib 别的鱼力max 插件所在的文件夹 …]
   别的鱼力max 插件（认 AI / 群管说了算 / 活人感）默认在这个插件旁边找；--sib 可以多给几个文件夹
-  需要装了 astrbot 的 Python（astrbot 命令在同一个 bin 里或 PATH 里）；只在临时文件夹里跑，不连外网；端口随机
+  需要装了 astrbot 的 Python（先找 python 旁边的 astrbot，没有再找 PATH）；只在临时文件夹里跑，不连外网；端口随机；
+  对时间敏感的等待乘环境变量 E2E_SLOW（默认 1；机器忙 / CI 设 2）
 """
 
 import asyncio
@@ -48,6 +54,10 @@ PLUGIN_SRC = Path(
 ).resolve()
 KEEP = "--keep" in sys.argv
 PNAME = PLUGIN_SRC.name
+try:  # 统一做法五.2：对时间敏感的等待（等回复、等超时、「这么久里不该发生」）乘 E2E_SLOW（默认 1；CI 设 2、机器忙时也设 2）
+    SLOW = max(1.0, float(os.environ.get("E2E_SLOW") or 1))
+except ValueError:
+    SLOW = 1.0
 BIN = Path(sys.executable).parent
 ASTRBOT = str(BIN / "astrbot") if (BIN / "astrbot").exists() else "astrbot"
 SIB_DIRS = [PLUGIN_SRC.parent] + [Path(sys.argv[i + 1]) for i, a in enumerate(sys.argv[:-1]) if a == "--sib"]
@@ -66,9 +76,11 @@ ALIVE_SRC = sibling("astrbot_plugin_fatfish_alive")
 SELF = 99999
 A, B, C, D, E, F, AIB, H, ADMIN = 10001, 20002, 30003, 40004, 50005, 60006, 70007, 80008, 90009  # 号都是编的
 OWNER, K, L, M = 11011, 12012, 13013, 14014
-G1, G2 = 7001, 7002
-SECRET = "e2e-secret-0123456789abcdef0123456789"
+P1, P2 = 15015, 16016  # J 段（默认配置）用
+G1, G2, G3 = 7001, 7002, 7003
+SECRET = "e2e-secret-01234-abcdef-56789-abcdef-0123"  # 面板的 jwt 密钥（编的；不写 6 位以上的连续数字）
 HEAD = "# 补回（系统记录，不是谁说的话）"
+GROUP_HEAD = "之后群里的几句（别人说的）："  # 事实段里「之后群里别人说的几句」那一段的小标题（core/notes.py GROUP_HEAD）
 RES = []
 
 
@@ -90,7 +102,7 @@ LLM_PORT, WS_PORT, DASH_PORT = free_port(), free_port(), free_port()
 ROOT = Path(tempfile.mkdtemp(prefix="astrbot-e2e-cu-"))
 calls = []  # 模型收到的每个请求的最后一条（转成字符串）
 NAMES = {SELF: "测试鱼", A: "阿木", B: "小橙", C: "老王", D: "阿珍", E: "阿乐", F: "路人", AIB: "隔壁机器人", H: "阿飞", ADMIN: "大刘",
-         OWNER: "群主阿强", K: "阿凯", L: "阿亮", M: "阿梅"}
+         OWNER: "群主阿强", K: "阿凯", L: "阿亮", M: "阿梅", P1: "阿宝", P2: "阿星"}
 ROLES = {OWNER: "owner"}
 
 
@@ -101,7 +113,7 @@ async def chat_completions(request):
     last = msgs[-1].get("content") if msgs else ""
     last = last if isinstance(last, str) else json.dumps(last, ensure_ascii=False)
     calls.append(last)
-    if "FAILNOW" in last and HEAD not in last:  # 第一次：假装欠费（402 不重试）
+    if ("FAILNOW" in last and HEAD not in last) or "FAILALL" in last:  # FAILNOW 第一次 / FAILALL 每次：假装欠费（402 不重试）
         return web.json_response({"error": {"message": "Insufficient Balance", "type": "invalid_request_error"}}, status=402)
     return web.json_response(
         {
@@ -160,7 +172,7 @@ class FakeQQ:
         self.new_sent = asyncio.Event()
 
     async def connect(self):
-        for _ in range(120):
+        for _ in range(int(120 * SLOW)):
             try:
                 self.ws = await websockets.connect(f"ws://127.0.0.1:{WS_PORT}/ws/", additional_headers={"X-Self-ID": str(SELF), "X-Client-Role": "Universal"})
                 break
@@ -234,7 +246,7 @@ class FakeQQ:
         return ev
 
     async def wait_sent(self, since, scene=None, peer=None, timeout=8.0, n=1):
-        end = time.time() + timeout
+        end = time.time() + timeout * SLOW
         while time.time() < end:
             got = [s for s in SENT if s[4] >= since and (scene is None or s[0] == scene) and (peer is None or s[1] == peer)]
             if len(got) >= n:
@@ -270,7 +282,10 @@ def setup_root():
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     cdir = ROOT / "data" / "config"
     cdir.mkdir(parents=True, exist_ok=True)
-    (cdir / f"{PNAME}_config.json").write_text(json.dumps({"gap_sec": 1.0, "names": ["小鱼"]}, ensure_ascii=False), encoding="utf-8")
+    # model_fail_global 关着（B6 加的，默认开）：B / H 段测的是「模型出错按会话等」（别的会话回上了不重试），假模型给的 402 欠费在 B6 以后
+    # 算全局故障、默认会跨会话补。全局故障跨会话补的 e2e 留给 e2e 那一步另加一段
+    (cdir / f"{PNAME}_config.json").write_text(json.dumps({"gap_sec": 1.0, "names": ["小鱼"], "model_fail_global": False}, ensure_ascii=False),
+                                               encoding="utf-8")
     if AIGUARD_SRC:  # 认 AI：不自动认、不刹车；隔壁机器人手动填成别人家的 AI
         (cdir / "astrbot_plugin_fatfish_aiguard_config.json").write_text(
             json.dumps({"enable_detect": False, "brake_enable": False, "always_bot": [str(AIB)]}), encoding="utf-8"
@@ -324,7 +339,7 @@ async def main():
     qq = FakeQQ()
     try:
         await qq.connect()
-        await asyncio.sleep(4)
+        await asyncio.sleep(4 * SLOW)
         text = log_text()
         check(PNAME in text and "Traceback" not in text and "[掉线补回] v" in text and "第一次装上" in text,
               "AstrBot 起来了、插件加载了（第一次装上：从现在开始记）、没有报错", text[-1500:])
@@ -355,7 +370,7 @@ async def main():
         lb, t2 = len(log_text()), time.time()
         await qq.say("private", A, A, "在吗")
         check(await qq.wait_sent(t2, "private", A), "阿木私聊的一句回上了（别的会话好了）")
-        await asyncio.sleep(18)
+        await asyncio.sleep(18 * SLOW)  # 这么久里不该有补回（15 秒后才会补的话早就来了）
         again = [x for x in SENT if x[4] >= t2 and ((x[0] == "group" and x[1] == G1) or (x[0] == "private" and x[1] == D))]
         check(not req_with(HEAD, n0) and not again and "回上了一句" not in log_text()[lb:],
               "别的会话回上了：老王那句、阿珍那句都不重试（不会每条再试一遍、往群里再发报错）", (again, log_text()[lb:][-400:]))
@@ -381,7 +396,7 @@ async def main():
         r = rq[-1] if rq else ""
         check(got and len(rq) == 1 and "「阿珍」这一条之前还发过 1 条，那时候你这边出了错，没回上" in r and "FAILNOW 帮我订个闹钟" in r and "人呢" in r,
               "阿珍又来私聊：她之前没回上的那句并进这一轮一起交给模型（请求里只写事实）", r[-600:])
-        await asyncio.sleep(17)
+        await asyncio.sleep(17 * SLOW)
         check(len([x for x in SENT if x[4] >= t4 and x[0] == "private" and x[1] == D]) == 1 and len(req_with("帮我订个闹钟", n1)) == 1,
               "并进去回上了：那句算补过了，不另补一次", [x[2] for x in SENT if x[4] >= t4 and x[1] == D])
 
@@ -415,7 +430,11 @@ async def main():
         await qq.connect()
         got_p = await qq.wait_sent(t_up, "private", A, timeout=40)
         got_g = await qq.wait_sent(t_up, "group", G1, timeout=15)
-        await asyncio.sleep(6)
+        for _ in range(int(60 * SLOW)):  # 等这次开机的补回跑完（汇总那一行写出来）再读日志、数请求（以前只等 6 秒）
+            if "AstrBot 重启：补了" in log_text():
+                break
+            await asyncio.sleep(1)
+        await asyncio.sleep(2)
         text = log_text()
         check("上次活着是" in text and "中间空了" in text, "开机：跟上次的心跳比，中间空了多久", "")
         rq = req_with(HEAD, n0)
@@ -430,8 +449,13 @@ async def main():
         check(len(re_) == 1 and "掉线时找你" in re_[0] and "就是想问问" in re_[0], "群里 @ 它的阿乐：补一次（紧跟着补的那句也带上）", (re_ or [""])[-1][-500:])
         check(got_g and len(got_g) == 1 and got_g[0][3] and got_g[0][3][0].get("type") == "at" and str(got_g[0][3][0]["data"].get("qq")) == str(E),
               "群里回的时候 @ 了阿乐", got_g)
-        check(not any(w in x for x in calls[n0:] for w in ("两个半小时前的话", "今天天气不错", "关之前找你的")), "太老的、群友之间聊天、它关之前已经回过的：都没补")
-        check(not any("测试鱼又挂了" in x for x in calls[n0:]), "群里只是提到它的 QQ 昵称（「测试鱼又挂了」）：默认不算找它，不补")
+        # B7（catchup-12）以后，群里补回时把他那句之后群里别人说的几句当事实给模型（「之后群里的几句（别人说的）：」那一段，不是补他们）：
+        # 「没补」只看那一段之前的（补的就是那几条）。以前这两条断言整个请求里都没有这几句，B7 以后一直是红的
+        replayed = [x.split(GROUP_HEAD)[0] for x in calls[n0:]]
+        check(not any(w in x for x in replayed for w in ("两个半小时前的话", "今天天气不错", "关之前找你的")), "太老的、群友之间聊天、它关之前已经回过的：都没补")
+        check(not any("测试鱼又挂了" in x for x in replayed), "群里只是提到它的 QQ 昵称（「测试鱼又挂了」）：默认不算找它，不补")
+        check(re_ and GROUP_HEAD in re_[0] and "今天天气不错" in re_[0].split(GROUP_HEAD)[1] and "「路人」" in re_[0],
+              "群里补阿乐那一轮：事实段多一段「之后群里的几句（别人说的）」（名字也用「」包着），只当事实、不补他们", (re_ or [""])[-1][-500:])
         if AIGUARD_SRC:
             check(not any("本小姐来了" in x for x in calls[n0:]), "别人家的 AI @ 它的：不补（问了认 AI）")
         want = 2 if AIGUARD_SRC else 3  # 没装认 AI：认不出别人家的 AI，它 @ 的也补
@@ -443,18 +467,28 @@ async def main():
 
         # ═════════ D /补回、再重启不重复补 ═════════
         print("\n[D /补回；再重启一次不重复补]")
+        # 复查（11-27）第 7 条：/补回 这一版打码（群号 → 群#xxxx、名字只留第一个字），私聊里的普通人只看自己的 ——
+        # 以前这里断言「私聊 阿木（2 条）」「群 7001 阿乐（2 条）」原文，打码以后一直是红的。改成：管理员私聊看全部（打码）、普通人看不到别人
+        t0 = time.time()
+        await qq.say("private", ADMIN, ADMIN, "/补回")
+        got = await qq.wait_sent(t0, "private", ADMIN)
+        s = got[-1][2] if got else ""
+        check("AstrBot 重启" in s and re.search(r"私聊 阿\*（2 条）", s) and re.search(r"群#[a-z2-7]{4} 阿\*（2 条）", s) and "太久以前 1 条" in s
+              and not any(x in s for x in ("阿木", "阿乐", str(G1), str(A), str(E))),
+              "/补回（AstrBot 管理员私聊）：最近一次掉线多久、补了谁（打码）、没补的", s)
         t0 = time.time()
         await qq.say("private", B, B, "/补回")
         got = await qq.wait_sent(t0, "private", B)
         s = got[-1][2] if got else ""
-        check("AstrBot 重启" in s and "私聊 阿木（2 条）" in s and "群 7001 阿乐（2 条）" in s and "太久以前 1 条" in s, "/补回：最近一次掉线多久、补了谁、没补的", s)
+        check("AstrBot 重启" in s and "只列你自己的" in s and not any(x in s for x in ("阿*（2 条）", "阿木", "阿乐", str(G1)))
+              and "AstrBot 管理员、群主可看" in s.splitlines()[0], "/补回（私聊里的普通人）：只列他自己的；第一行不叫他去发 /补回 体检（他看不了）", s)
         await asyncio.sleep(4)
         stop(proc)
         n0, t_up = len(calls), time.time()
         proc = start()
         qq = FakeQQ()
         await qq.connect()
-        await asyncio.sleep(18)
+        await asyncio.sleep(18 * SLOW)
         check(not req_with(HEAD, n0), "再重启一次（没有新消息）：补过的不重复补", [x[-200:] for x in req_with(HEAD, n0)])
         check(log_text().count("AstrBot 重启：补了 0 个对话") >= 1, "日志：这次没有要补的")
 
@@ -506,7 +540,7 @@ async def main():
             async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
                 raw = json.dumps(await r.json(content_type=None), ensure_ascii=False)
             check(r.status == 200 and "/_t/" in raw, "面板页 panel 认出来了", raw[:300])
-        await asyncio.sleep(4)
+        await asyncio.sleep(4 * SLOW)
         st = json.loads(state_file.read_text(encoding="utf-8"))
         check(st.get("done") and st.get("outages"), "补过的、掉线记录存在 data/plugin_data 里", list(st))
         bad_tb = [c[:800] for c in tracebacks(log_text()) if "Insufficient Balance" not in c]
@@ -520,7 +554,7 @@ async def main():
             t0 = time.time()
             await qq.say("group", G2, OWNER, "闭嘴", at_bot=True)
             await qq.wait_sent(t0, "group", G2)
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(1.5 * SLOW)
             check("让它静音" in log_text(), "（准备）群主让它在 7002 静音（群管说了算）")
             stop(proc)
             await asyncio.sleep(1)
@@ -533,7 +567,7 @@ async def main():
             proc = start()
             qq = FakeQQ()
             await qq.connect()
-            for _ in range(40):  # 等这次开机的补回跑完（只看这次重启以后的日志）
+            for _ in range(int(40 * SLOW)):  # 等这次开机的补回跑完（只看这次重启以后的日志）
                 await asyncio.sleep(1)
                 if "AstrBot 重启：补了" in log_text()[l0:]:
                     break
@@ -547,7 +581,7 @@ async def main():
             await qq.say("private", K, K, "FAILNOW 私聊问个事")
             got_k = await qq.wait_sent(t0, "private", K, timeout=10)
             await qq.say("group", G1, L, "FAILNOW 群里问个事", at_bot=True)
-            await asyncio.sleep(4)
+            await asyncio.sleep(4 * SLOW)
             got_l = [x for x in SENT if x[0] == "group" and x[1] == G1 and x[4] >= t0]
             check(got_k and got_k[-1][2].startswith("（系统提示）") and "LLM 响应错误" not in got_k[-1][2],
                   "私聊模型出错：活人感把报错换成了一句系统提示", got_k)
@@ -574,6 +608,64 @@ async def main():
                   "阿凯又来私聊：之前没回上的那句并进这一轮一起回（活人感发过系统提示，不算回过他）", (got_k2, [x[-300:] for x in rk]))
             bad_tb = [c[:800] for c in tracebacks(log_text()) if "Insufficient Balance" not in c]
             check(not bad_tb, "一起装也没有 Traceback（故意 402 的不算）", bad_tb[:1] or "")
+
+            def at_first(segs):  # 发出去的那条第一个 @ 的是谁（前面有引用段就跳过它）
+                segs = [x for x in segs or [] if isinstance(x, dict) and x.get("type") != "reply"]
+                return str((segs[0].get("data") or {}).get("qq") or "") if segs and segs[0].get("type") == "at" else ""
+
+            async def wait_at(scene, peer, uid, since, timeout):
+                end = time.time() + timeout * SLOW
+                while time.time() < end:
+                    got = [x for x in SENT if x[0] == scene and x[1] == peer and x[4] >= since and at_first(x[3]) == str(uid)]
+                    if got:
+                        return got
+                    await asyncio.sleep(1)
+                return []
+
+            # e2e（11-27）：静音时没补的进了「延后」（存进 state.json，不算补过）；群主解除静音以后 30～60 秒内补上（心跳每 30 秒问一次放没放行）
+            st = json.loads(state_file.read_text(encoding="utf-8"))
+            dq = [d for d in st.get("deferred") or [] if str(d.get("peer")) == str(G2)]
+            check(line and "延后：" in line[0] and dq and "群管说了算" in str(dq[0].get("why")),
+                  "静音那个群的进了「延后」（存进 state.json、不算补过、没调模型）", (line, dq[:1]))
+            n2, t4 = len(calls), time.time()
+            await qq.say("group", G2, OWNER, "可以说话了", at_bot=True)
+            got_g2 = await wait_at("group", G2, M, t4, 75)
+            rq = [x for x in req_with(HEAD, n2) if "静音的时候找你" in x]
+            check(got_g2 and rq and got_g2[0][4] - t4 <= 65 * SLOW, "群主解除静音：延后的那句 60 秒内补上了（@ 了她）",
+                  (round(got_g2[0][4] - t4, 1) if got_g2 else None, [x[-200:] for x in rq]))
+            # 活人感在免打扰时段、又开了「免打扰时被 @ 也不回」：群里的补回也先延后（它会在叫模型之前拦下），关掉免打扰以后补上
+            token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 3600}, SECRET, algorithm="HS256")
+            alive_url = f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{ALIVE_SRC.name}/config"
+
+            async def alive_quiet(on):
+                c = {"alive": {"enabled": True, "quiet_hours": ["00:00-23:59", "12:00-11:59"] if on else [], "quiet_tz": "",
+                               "quiet_at_too": bool(on)}}
+                async with aiohttp.ClientSession() as s:
+                    async with s.put(alive_url, headers={"Authorization": f"Bearer {token}"}, json={"config": c}) as r:
+                        return r.status, await r.text()
+
+            st_q, d_q = await alive_quiet(True)
+            check(st_q == 200, "（准备）活人感：免打扰时段整天、开着「免打扰时被 @ 也不回」（面板改配置，活人感热重载）", d_q[:300])
+            await asyncio.sleep(5 * SLOW)
+            await qq.ws.close()
+            await asyncio.sleep(2)
+            make_msg("group", G1, H, "免打扰时找你", t=time.time() - 1, at_bot=True)
+            n3, l3, t5 = len(calls), len(log_text()), time.time()
+            qq = FakeQQ()
+            await qq.connect()
+            for _ in range(int(40 * SLOW)):
+                await asyncio.sleep(1)
+                if "QQ（NapCat）断开又连上：补了" in log_text()[l3:]:
+                    break
+            line_q = next((ln for ln in log_text()[l3:].splitlines() if "QQ（NapCat）断开又连上：补了" in ln), "")
+            check("延后：活人感免打扰" in line_q and not req_with("免打扰时找你", n3)
+                  and not [x for x in SENT if x[0] == "group" and x[1] == G1 and x[4] >= t5],
+                  "活人感免打扰 + 被 @ 也不回：群里那句先延后（不调模型、不发）", line_q or log_text()[l3:][-600:])
+            st_q, d_q = await alive_quiet(False)
+            t6 = time.time()
+            got_h = await wait_at("group", G1, H, t6, 80)
+            check(st_q == 200 and got_h and req_with("免打扰时找你", n3), "关掉免打扰：延后的那句补上了（@ 了他）",
+                  (st_q, round(got_h[0][4] - t6, 1) if got_h else None))
         else:
             print("\n[H 跳过：旁边没有群管说了算 / 活人感的源码（--sib 指给它）]")
 
@@ -588,11 +680,11 @@ async def main():
                              headers={"Authorization": f"Bearer {token}"}, json={"config": conf_new}) as r:
                 d = await r.json(content_type=None)
         check(r.status == 200 and "热重载" in str(d), "面板里改配置（关掉「模型出错没回上的也补」）→ 插件热重载", str(d)[:300])
-        for _ in range(30):
+        for _ in range(int(30 * SLOW)):
             await asyncio.sleep(1)
             if "不跑开机补回" in log_text()[l0:]:
                 break
-        await asyncio.sleep(14)
+        await asyncio.sleep(14 * SLOW)
         tl = log_text()[l0:]
         line = next((ln for ln in tl.splitlines() if "不跑开机补回" in ln), "")
         check(line and "AstrBot 重启：补了" not in tl and not req_with(HEAD, n0),
@@ -600,17 +692,90 @@ async def main():
         t0 = time.time()
         await qq.say("private", E, E, "FAILNOW 关了以后出错")
         await qq.wait_sent(t0, "private", E, timeout=10)
-        await asyncio.sleep(2)
+        await asyncio.sleep(2 * SLOW)
         t1 = time.time()
         await qq.say("private", E, E, "好了吗")
         got = await qq.wait_sent(t1, "private", E, timeout=10)
-        await asyncio.sleep(17)
+        await asyncio.sleep(17 * SLOW)
         tl = log_text()[l0:]
         st = json.loads(state_file.read_text(encoding="utf-8"))
         check(got and "这一轮模型出错没回上" not in tl and "这一轮模型报错没回上" not in tl and not req_with(HEAD, n0) and not st.get("failed"),
               "关了以后：模型出错的不记、不补；他再来找它也不并进去", (tl[-500:], st.get("failed")))
         bad_tb = [c[:800] for c in tracebacks(log_text()) if "Insufficient Balance" not in c]
         check(not bad_tb, "热重载以后也没有 Traceback（故意 402 的不算）", bad_tb[:1] or "")
+
+        # ═════════ J 默认配置：全局故障跨会话补；补回那一轮又出错不发进群（复查 11-27 第 7 条）═════════
+        print("\n[J 默认配置（全局故障好了也补别的会话：开）：402 → 别的会话回上一句 → 跨会话补；补回那一轮又出错不发进群]")
+        l0 = len(log_text())
+        token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 3600}, SECRET, algorithm="HS256")
+        # 改配置是并进去存（AstrBot save_config 只改给了的键）：I 段关掉的「模型出错没回上的也补」得明着打开；两项都是默认值
+        conf_j = {"gap_sec": 1.0, "names": ["小鱼"], "model_fail": True, "model_fail_global": True}
+        async with aiohttp.ClientSession() as s:
+            async with s.put(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/config",
+                             headers={"Authorization": f"Bearer {token}"}, json={"config": conf_j}) as r:
+                d = await r.json(content_type=None)
+        check(r.status == 200 and "热重载" in str(d), "面板里把配置改回默认（全局故障跨会话补：开）→ 插件热重载", str(d)[:300])
+        for _ in range(int(30 * SLOW)):
+            await asyncio.sleep(1)
+            if "不跑开机补回" in log_text()[l0:]:
+                break
+        await asyncio.sleep(3 * SLOW)
+        t0 = time.time()
+        await qq.say("private", P1, P1, "FAILNOW 全局故障时私聊问的")
+        got = await qq.wait_sent(t0, "private", P1, timeout=10)
+        t1 = time.time()
+        await qq.say("group", G3, P2, "FAILALL 群里问的（补的时候也出错）", at_bot=True)
+        await qq.wait_sent(t1, "group", G3, timeout=10)
+        await asyncio.sleep(2 * SLOW)
+        check(got and log_text()[l0:].count("这一轮模型出错没回上") >= 2,
+              "私聊阿宝、群里阿星各一句模型 402（欠费 = 全局故障）：两句都记成没回上", (got, log_text()[l0:][-500:]))
+        n1, t2 = len(calls), time.time()
+        await qq.say("private", A, A, "现在好了吗")
+        check(await qq.wait_sent(t2, "private", A), "别的会话（阿木私聊）回上了一句")
+        got_p = await qq.wait_sent(t2, "private", P1, timeout=45)
+        rq = [x for x in req_with(HEAD, n1) if "全局故障时私聊问的" in x]
+        tl = log_text()[l0:]
+        check(got_p and rq and "出了错，没回上" in rq[-1] and "全局故障" in tl,
+              "15 秒后：阿宝那句（另一个会话、全局故障）跨会话补回了（请求里只写事实：当时出了错没回上）", (got_p, [x[-300:] for x in rq], tl[-600:]))
+        for _ in range(int(20 * SLOW)):
+            await asyncio.sleep(1)
+            if "补回那一轮模型又出错" in log_text()[l0:]:
+                break
+        await asyncio.sleep(3 * SLOW)
+        gl = [x for x in SENT if x[0] == "group" and x[1] == G3 and x[4] >= t2]
+        check([x for x in req_with(HEAD, n1) if "群里问的" in x] and not gl and "补回那一轮模型又出错" in log_text()[l0:],
+              "群里阿星那句补的时候模型又出错：报错不发进群、也不 @（只记一行日志，等这个会话回上一句再补）", (gl, log_text()[l0:][-500:]))
+        bad_tb = [c[:800] for c in tracebacks(log_text()) if "Insufficient Balance" not in c]
+        check(not bad_tb, "默认配置这一段也没有 Traceback（故意 402 的不算）", bad_tb[:1] or "")
+
+        # ═════════ 最后两条（统一做法五.2）：本插件的 Traceback、隐私守护 ═════════
+        print("\n[最后：本插件的 Traceback、隐私守护]")
+        token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 3600}, SECRET, algorithm="HS256")
+        panel = []  # 面板默认（不带 full=1）的三个 GET：state / doctor / spend
+        async with aiohttp.ClientSession() as s:
+            for ep in ("state", "doctor", "spend"):
+                async with s.get(f"{base}/{ep}", headers={"Authorization": f"Bearer {token}"}) as r:
+                    panel.append((ep, r.status, await r.text()))
+        def _ok(t):
+            try:
+                return (json.loads(t) or {}).get("status") == "ok"
+            except ValueError:
+                return False
+
+        check(all(st == 200 and _ok(t) for _, st, t in panel), "GET state / doctor / spend 都通", [(ep, st, t[:120]) for ep, st, t in panel])
+        nums = [A, B, C, D, E, F, AIB, H, ADMIN, OWNER, K, L, M, P1, P2, G1, G2, G3]
+        people = [v for k, v in NAMES.items() if k != SELF]
+        core = "\n".join(ln for ln in log_text().splitlines() if "[掉线补回]" not in ln)
+        check(any(nm in core for nm in people) and any(re.search(rf"(?<!\d){n}(?!\d)", core) for n in nums),
+              "对照：AstrBot 自己打的日志行里搜得到测试号码和名字（守护真在搜，只是本插件那几行没有）")
+        mine = [c[:800] for c in tracebacks(log_text()) if "Insufficient Balance" not in c and ("fatfish" in c or PNAME in c)]
+        check(not mine, "整个过程日志里没有本插件的 Traceback（故意 402 的不算）", mine[:1] or "")
+        texts = [("插件日志", ln) for ln in log_text().splitlines() if "[掉线补回]" in ln] + [("它发的", x[2]) for x in SENT]
+        texts += [(ep, t) for ep, _, t in panel]
+        hits = [(src, str(n)) for src, t in texts for n in nums if re.search(rf"(?<!\d){n}(?!\d)", str(t))]
+        hits += [(src, nm) for src, t in texts for nm in people if nm in str(t)]
+        check(not hits, "隐私守护：本插件的日志行、它发出去的每一条（/补回 的回复…）、面板 state / doctor / spend 的 JSON 里"
+                        "没有测试号码和名字", hits[:8])
     finally:
         stop(proc)
         await runner.cleanup()
