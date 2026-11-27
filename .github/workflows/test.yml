@@ -4,6 +4,7 @@
 #   contract  契约检查：metadata.yaml / _conf_schema.json / i18n / 面板页 / 版本号一致 / 市场下载包体积（几秒，不装 AstrBot）
 #   unit      单测：tests/test_*.py（自带 check() 的脚本，不是 pytest），Python 3.10 / 3.11 / 3.12，外加 Windows + 3.12；
 #             不装 AstrBot，只补装测试要用的 Pillow（AstrBot 本来就带）和 tzdata（Windows 上的 zoneinfo 没有时区数据）
+#             tests/needs_astrbot.txt 里列的（要真 AstrBot 才跑得起来的）这里跳过，到 e2e 任务（装了 AstrBot）里再跑
 #   e2e       端到端：tests/e2e*.py，真 AstrBot 4.29.4（正式版）和 4.30.0b2（测试版）+ 假 NapCat + 假模型，一律加 --alone
 #   family    可选：把另外 8 个鱼力max 插件拉到旁边一起装，再跑一遍 e2e（每周一次，或手动运行时勾选），不挡合并
 #
@@ -520,8 +521,12 @@ jobs:
       - name: 跑 tests/test_*.py（每个文件自己打印「过 / 没过」，有没过的退出码是 1）
         run: |
           shopt -s nullglob
-          fail=0; n=0
+          # tests/needs_astrbot.txt：一行一个文件名（# 开头是注释），要真 AstrBot 才跑得起来 —— 这里不装 AstrBot，跳过，e2e 任务里再跑
+          need=" "
+          if [ -f tests/needs_astrbot.txt ]; then need=" $(grep -v '^[[:space:]]*#' tests/needs_astrbot.txt | tr -s '\r\n\t' ' ') "; fi
+          fail=0; n=0; skip=0
           for f in tests/test_*.py; do
+            case "$need" in *" $(basename "$f") "*) skip=$((skip + 1)); echo "跳过 $f（要真 AstrBot：在 e2e 任务里跑）"; continue;; esac
             n=$((n + 1))
             echo "::group::$f"
             if python "$f"; then
@@ -532,7 +537,7 @@ jobs:
             fi
             echo "::endgroup::"
           done
-          echo "跑了 $n 个单测文件，没过 $fail 个"
+          echo "跑了 $n 个单测文件，没过 $fail 个（要真 AstrBot 的 $skip 个在 e2e 任务里跑）"
           test "$n" -gt 0 && test "$fail" -eq 0
 
   e2e:
@@ -610,6 +615,31 @@ jobs:
           done
           echo "跑了 $n 个 e2e 文件，没过 $fail 个"
           test "$n" -gt 0 && test "$fail" -eq 0
+
+      - name: 跑要真 AstrBot 的单测（tests/needs_astrbot.txt 里列的；单测任务里跳过了）
+        if: ${{ !cancelled() && hashFiles('tests/needs_astrbot.txt') != '' }}
+        working-directory: ${{ steps.src.outputs.dir }}
+        env:
+          TMPDIR: ${{ runner.temp }}/unit-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          fail=0; n=0
+          for b in $(grep -v '^[[:space:]]*#' tests/needs_astrbot.txt | tr -d '\r'); do
+            n=$((n + 1))
+            echo "::group::$b"
+            if [ ! -f "tests/$b" ]; then
+              fail=$((fail + 1))
+              echo "::error title=清单写错::tests/needs_astrbot.txt 里的 $b 不存在"
+            elif timeout 900 python "tests/$b"; then
+              echo "过：$b"
+            else
+              fail=$((fail + 1))
+              echo "::error title=单测没过::$b（AstrBot ${{ matrix.astrbot.label }}）"
+            fi
+            echo "::endgroup::"
+          done
+          echo "跑了 $n 个要真 AstrBot 的单测文件，没过 $fail 个"
+          test "$fail" -eq 0
 
       - name: 没过时上传 AstrBot 日志（测试里的号码和名字都是编的）
         if: failure()
