@@ -1,0 +1,14 @@
+{
+  "views": {
+    "panel": {
+      "title": "掉线补回面板",
+      "description": "体检、补回情况、花费、哪里不对"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "掉线补回面板",
+      "description": "体检、补回情况、花费、哪里不对"
+    }
+  }
+}

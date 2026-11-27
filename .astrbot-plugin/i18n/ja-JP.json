@@ -1,0 +1,12 @@
+{
+  "views": {
+    "panel": {
+      "title": "Catch-up panel"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "Catch-up panel"
+    }
+  }
+}

@@ -3,60 +3,127 @@
     "description": "开启 鱼力max · 掉线补回",
     "type": "bool",
     "default": true,
-    "hint": "关掉以后不补：AstrBot 重启、QQ 掉线、模型出错那段时间别人找它的话，就跟以前一样石沉大海。"
-  },
-  "max_age_min": {
-    "description": "最长补多久以前的（分钟）",
-    "type": "int",
-    "default": 120,
-    "hint": "比这还早的消息不补（隔太久了，话题多半早就过去了）。默认 120 = 2 小时。"
-  },
-  "max_lines": {
-    "description": "每个对话最多带几条",
-    "type": "int",
-    "default": 5,
-    "hint": "掉线那段时间一个人连发了好多条：合成一次交给模型，最多带最近这么多条（群里 @ 它的那条一定带上）。"
-  },
-  "private": {
-    "description": "补私聊",
-    "type": "bool",
-    "default": true,
-    "hint": "掉线那段时间私聊它的，恢复以后回。"
-  },
-  "group": {
-    "description": "补群里找它的",
-    "type": "bool",
-    "default": true,
-    "hint": "只补冲着它说的：@ 它、引用它、叫它名字的那几句（和紧跟着补充的几句）。群里别人之间聊天不补。回的时候 @ 那个人。"
-  },
-  "gap_sec": {
-    "description": "对话之间隔几秒",
-    "type": "float",
-    "default": 5,
-    "hint": "好几个人找过它：一个一个补，中间隔这么久（别一下子刷一排）。"
-  },
-  "model_fail": {
-    "description": "模型出错没回上的也补",
-    "type": "bool",
-    "default": true,
-    "hint": "找它的这一轮模型报错 / 什么都没回（欠费、限流、接口挂了）：记下来，按会话等 —— 这个会话（这个群 / 这个人的私聊）回上了一句再补这个会话里没回上的；他本人又来找它，之前没回上的几条并进那一轮一起回。别的会话正常不算这个会话好了。每条最多补两次（补的时候又出错，等好了再补一次；再不行就算了）。关掉 = 只补重启和 QQ 掉线那段：模型出错的不记、不补（重启、手动补也不补）。"
-  },
-  "max_convs": {
-    "description": "一次最多补几个对话",
-    "type": "int",
-    "default": 10,
-    "hint": "掉线很久、找它的人很多：一次最多补这么多个对话（留最近的），剩下的不补。"
+    "obvious_hint": true,
+    "hint": "第一次用：填下面「它的名字」，再看 WebUI 本插件页面的「体检」页（私聊发 /补回 体检 要先把你的 QQ 填进 AstrBot 的「管理员 ID」），全是正常就好了。关掉 = 掉线、模型出错时没回上的都不补。"
   },
   "names": {
     "description": "它的名字 / 外号",
     "type": "list",
     "default": [],
-    "hint": "群里没 @、只叫它名字的也算找它（补回的时候认这几个名字）。至少 2 个字。QQ 昵称默认不算，见下一项。"
+    "obvious_hint": true,
+    "hint": "最该填的一项：填了以后，群里没 @、只叫它名字的也算找它（至少 2 个字）。留空 = 只认 @ 和引用。QQ 昵称默认不算。"
+  },
+  "max_age_min": {
+    "description": "最长补多久以前的（分钟）",
+    "type": "int",
+    "default": 120,
+    "slider": {"min": 10, "max": 1440, "step": 10},
+    "hint": "调大 = 更早的也补；比这还早的消息不补（隔太久了，话题多半早就过去了）。默认 120 = 2 小时。"
+  },
+  "model_fail": {
+    "description": "模型出错没回上的也补",
+    "type": "bool",
+    "default": true,
+    "hint": "关掉 = 只补重启和 QQ 掉线那段，模型出错的不记、不补。开着：哪个会话（这个群 / 这个人的私聊）回上了一句，就补这个会话里没回上的。"
+  },
+  "private": {
+    "description": "补私聊",
+    "type": "bool",
+    "default": true,
+    "hint": "关掉 = 掉线那段时间私聊它的不补；开着 = 恢复以后回。"
+  },
+  "group": {
+    "description": "补群里找它的",
+    "type": "bool",
+    "default": true,
+    "hint": "关掉 = 群里的不补。开着只补冲着它说的（@ / 引用 / 叫它名字，和紧跟着补充的几句），回的时候 @ 那个人；群友之间聊天不补。"
+  },
+  "show_advanced": {
+    "description": "显示高级项",
+    "type": "bool",
+    "default": false,
+    "hint": "关着只是收起来：改过的高级项照样生效。"
+  },
+  "max_lines": {
+    "description": "每个对话最多带几条",
+    "type": "int",
+    "default": 5,
+    "slider": {"min": 1, "max": 20, "step": 1},
+    "condition": {"show_advanced": true},
+    "hint": "调大 = 一次带更多条给模型。一个人连发了好多条：合成一次交给模型，只带最近这么多条（群里 @ 它的那条一定带上）。"
+  },
+  "gap_sec": {
+    "description": "对话之间隔几秒",
+    "type": "float",
+    "default": 5,
+    "slider": {"min": 0, "max": 60, "step": 1},
+    "condition": {"show_advanced": true},
+    "hint": "调大 = 补得慢一点、不刷屏。好几个人找过它时一个一个补，中间隔这么久。"
+  },
+  "max_convs": {
+    "description": "一次最多补几个对话",
+    "type": "int",
+    "default": 10,
+    "slider": {"min": 1, "max": 50, "step": 1},
+    "condition": {"show_advanced": true},
+    "hint": "调大 = 一次补更多人。掉线很久、找它的人很多时只补最近的这么多个对话，剩下的不补。"
   },
   "nick_counts": {
     "description": "QQ 昵称也算「叫它名字」",
     "type": "bool",
     "default": false,
-    "hint": "默认关：群里只是提到它（「机器人又挂了」）不算在找它，掉线时这种话恢复以后不会被 @ 着回。开了 = 它的 QQ 昵称（自己查的）也算一个名字。"
+    "condition": {"show_advanced": true},
+    "hint": "开了 = 它的 QQ 昵称也算一个名字。默认关：群里只是提到它（「机器人又挂了」）不算找它，恢复以后不会被 @ 着回。"
+  },
+  "model_fail_global": {
+    "description": "全局故障好了也补别的会话",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "开着 = 超时、限流、欠费这类全局故障好了以后（任何一个会话回上了一句），别的会话里没回上的也补，每个会话 30 分钟最多一次。关掉 = 只等各自的会话回上。"
+  },
+  "group_after_lines": {
+    "description": "群里补回时带上之后群里别人说的几句",
+    "type": "int",
+    "default": 6,
+    "slider": {"min": 0, "max": 20, "step": 1},
+    "condition": {"show_advanced": true},
+    "hint": "群里补回时，把他那句之后群里别人说的最近几句（每句截到 60 字、一共不超过 400 字）当事实给模型，免得答非所问。0 = 不带。"
+  },
+  "media_max": {
+    "description": "补回时最多带几张图",
+    "type": "int",
+    "default": 2,
+    "slider": {"min": 0, "max": 4, "step": 1},
+    "condition": {"show_advanced": true},
+    "hint": "掉线时他发的图（2 小时以内、有链接的）跟着补回的那条交给模型，跟在线时一样处理；会多一点输入 token。0 = 只写「[图片]」。"
+  },
+  "quote_original": {
+    "description": "群里补回时引用他的原话",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "开着：他那句之后群里已经有 5 条以上别的消息，补回的那句在 @ 前面引用他的原话（2 小时以内、没撤回的）。关掉 = 只 @ 他。"
+  },
+  "skip_ids": {
+    "description": "不补这些 QQ 号",
+    "type": "list",
+    "default": [],
+    "condition": {"show_advanced": true},
+    "hint": "填群里别的机器人的 QQ 号：它们找它的话不补（装了「认 AI」照样以它为准，这里再加一层）。号码只存在配置里，日志、面板都打码。"
+  },
+  "react_skipped": {
+    "description": "没补的贴个表情",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了 = 太久以前、一次补不完而没补的，在他最后一条找它的消息上贴一个表情（不 @、不发消息；只有 NapCat 有这个接口；每天最多 30 个）。"
+  },
+  "notify_admin": {
+    "description": "掉线后私聊告诉管理员",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了 = 重启 / QQ 断线满 10 分钟或有没补的，私聊 AstrBot 管理员（admins_id 里的 QQ，得是它的好友）一条打码的摘要；30 分钟最多 1 条、每天最多 10 条。"
   }
 }

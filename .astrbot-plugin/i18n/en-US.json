@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "display_name": "FatFish · Catch-up",
+    "short_desc": "Answers what it missed during restarts, disconnects and model errors",
+    "desc": "When AstrBot restarts, QQ (NapCat) disconnects or the model errors out, private messages and group @-mentions go unanswered. After recovery it reads the chat history and answers each conversation once, @-mentioning the person in groups; messages that are too old, already answered, recalled, or sent by other bots are skipped. Works out of the box: only filling in its name is recommended, and it makes no extra model calls by default. Works alongside the other FatFish plugins without stepping on them. QQ (aiocqhttp) only; the commands and replies are in Chinese."
+  },
+  "views": {
+    "panel": {
+      "title": "Catch-up panel",
+      "description": "Health check, catch-up status, spending, troubleshooting"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "Catch-up panel",
+      "description": "Health check, catch-up status, spending, troubleshooting"
+    }
+  },
+  "config": {
+    "enabled": {
+      "description": "Enable FatFish · Catch-up",
+      "hint": "First time: fill in its name below, then open the Health check tab on this plugin's WebUI page (to send /补回 体检 in a private chat, first add your QQ number to AstrBot's admin IDs); all OK means you are set. Off = nothing missed during restarts, disconnects or model errors gets answered."
+    },
+    "names": {
+      "description": "Its names / nicknames",
+      "hint": "The one to fill in: once filled, calling it by name in a group without @ counts as talking to it (at least 2 characters). Empty = only @ and quotes count. Its QQ nickname does not count by default."
+    },
+    "max_age_min": {
+      "description": "Catch up on messages up to this old (minutes)",
+      "hint": "Larger = older messages get answered too; anything older is skipped (the topic has usually moved on). Default 120 = 2 hours."
+    },
+    "model_fail": {
+      "description": "Also catch up on what a model error left unanswered",
+      "hint": "Off = only restarts and QQ disconnects are caught up; model errors are neither recorded nor retried. On: once a conversation (this group / this person's private chat) gets a reply again, what it missed there is answered."
+    },
+    "private": {
+      "description": "Catch up private chats",
+      "hint": "Off = private messages sent while it was down are not answered; on = they are answered after recovery."
+    },
+    "group": {
+      "description": "Catch up group messages addressed to it",
+      "hint": "Off = nothing in groups is caught up. On: only what was said to it (@, quote, its name, plus follow-ups right after), replying with an @ to that person; members chatting among themselves are skipped."
+    },
+    "show_advanced": {
+      "description": "Show advanced options",
+      "hint": "Hiding only folds them; changed values still apply."
+    }
+  }
+}

@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# 插件市场下载的压缩包里不带这些（装插件用不着）：测试、CI、README 用的截图。GitHub 仓库里照样看得到
+tests/ export-ignore
+.github/ export-ignore
+docs/ export-ignore
