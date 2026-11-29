@@ -40,7 +40,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-FISHKIT_VERSION = "1.1.1"
+FISHKIT_VERSION = "1.1.2"
 _UNSET = object()
 
 
@@ -265,8 +265,8 @@ class Masker:
       4 位只有 20 bit，五千个人里会有十几对撞车 —— **只给人看，别拿来当存档键、账本 scope、每人上限的键**。
     - 存档键 / scope 用 key(kind, 号)：12 个字母（约 56 bit，不撞），只用字母，永远没有数字；面板的 ref 也是同一种写法。
       code(kind, 号, width) 的 width 超过 4 时也改用纯字母。
-    - 盐是每台机器随机生成、存在插件数据目录（from_dir）；可以给 shared_dir 让九个插件共用一份盐，
-      这样同一个群在每个插件的面板上都是同一个「群#xxxx」。
+    - 盐是每台机器随机生成、只存在插件自己的数据目录（from_dir）。v1.1.2 起不再有 shared_dir：
+      AstrBot 插件市场要求插件只写 data/plugin_data/<插件名>/，所以同一个群在各插件里的编号不一样（只影响显示）。
     - 面板「显示完整号码」：后端只给编号和 ref；用户点开时前端 POST ref，后端用 reveal(ref) 取回原号返回，
       不写日志、不落盘（ref 表只在内存里，有上限；重启后要刷新页面）。
     """
@@ -284,9 +284,10 @@ class Masker:
         self._cap = int(remember)
 
     @classmethod
-    def from_dir(cls, data_dir=None, *, shared_dir=None, filename="fishkit_mask_salt.txt", **kw) -> "Masker":
-        """读 / 建盐文件。shared_dir 优先（九个插件共用），再插件自己的数据目录；都写不了 → 只在内存里（重启后编号会变）"""
-        for d in (shared_dir, data_dir):
+    def from_dir(cls, data_dir=None, *, filename="fishkit_mask_salt.txt", **kw) -> "Masker":
+        """读 / 建盐文件：只用插件自己的数据目录（市场规则：插件只写 data/plugin_data/<插件名>/）；
+        写不了 → 只在内存里（重启后编号会变）"""
+        for d in (data_dir,):
             if not d:
                 continue
             p = Path(d) / filename

@@ -12,7 +12,8 @@
     配置表里每个配置项（中文名 + 键 + 默认值）都在、常用 / 高级分得跟 _conf_schema.json 一样；main.py 认的指令都写了
   E 号码、链接、图：README 里 6 位以上的数字只在「反馈」一节（作者定的公开反馈群号），别的文档一个都没有；外链只有作者自己的 GitHub；
     图用 https://github.com/<作者>/<仓库>/raw/… 完整地址、docs/ 里真有这张图、是 PNG、不超过 300KB
-  F CHANGELOG 第一节：「## vX.Y.Z（YYYY-MM-DD）」、一句话 → 升级须知（放最前）→ 各块、「修了」写了差距编号、有「测试」；没有 5 位以上的数字
+  F CHANGELOG 第一节：「## vX.Y.Z（YYYY-MM-DD）」、一句话 → 升级须知（放最前）→ 各块、有「默认行为变了的」「要你动手的」「测试」；
+    大改版 v0.2.0 那一节：七.2 的各块都在、「修了」写了差距编号；整个文件没有 5 位以上的数字
   G i18n：zh-CN / en-US / ja-JP / ru-RU 四个文件、合法 JSON、嵌套写法（没有点号键）；views / pages 两套面板标题都在、一样；
     zh-CN、ja-JP、ru-RU 只写面板标题；en-US 的 metadata 三项都在，config 正好是默认露出来的几项 + show_advanced、都有 description 和 hint
   H 发版材料：.gitattributes 的 tests/ .github/ docs/ export-ignore（老的 text=auto 还在）；.github/workflows/test.yml 在，
@@ -241,13 +242,18 @@ check(not re.search(r"!\[[^\]]*\]\((?!https?://)", README), "没有相对路径�
 print("\n[F CHANGELOG 第一节]")
 parts = re.split(r"(?m)^## ", CHANGELOG)
 top = parts[1] if len(parts) > 1 else ""
-i_one, i_up = top.find("一句话："), top.find("**升级须知**")
-i_first = top.find("- **")
-check(0 < i_one < i_up < i_first, "第一节：一句话 → **升级须知**（默认行为变了的、要动手的放最前）→ 各块", (i_one, i_up, i_first))
-check(all(s in top for s in ("**修了**", "**测试**", "**隐私**", "**体检**", "**面板**", "**AstrBot 4.30**", "默认行为变了的", "要你动手的")),
-      "各块都在：默认行为变了的、要你动手的、体检、面板、隐私、AstrBot 4.30、修了、测试")
-ids = set(re.findall(r"catchup-(?:\d{2}|C\d)", top))
-check(len(ids) >= 20 and all(re.fullmatch(r"catchup-(?:\d{2}|C\d)", x) for x in ids), "「修了」带差距编号（catchup-NN）", sorted(ids))
+# 统一做法七.2：每一节「一句话 → 升级须知 → 各块」，没有的块不写；大改版那一节（v0.2.0）各块都在、「修了」带差距编号。
+# 以前这几条只查第一节，补丁版（v0.2.1 只改了盐放哪）没有体检 / 面板 / 4.30 这些块 → 照六.5 改成：结构查第一节，各块查 v0.2.0 那一节
+big = next((p for p in parts[1:] if p.startswith("v0.2.0（")), "")
+for label, sec_txt in (("第一节", top), ("v0.2.0 那一节", big)):
+    i_one, i_up = sec_txt.find("一句话："), sec_txt.find("**升级须知**")
+    i_first = sec_txt.find("- **")
+    check(0 < i_one < i_up < i_first, f"{label}：一句话 → **升级须知**（默认行为变了的、要动手的放最前）→ 各块", (i_one, i_up, i_first))
+check(all(s in top for s in ("**测试**", "默认行为变了的", "要你动手的")), "第一节：有「默认行为变了的」「要你动手的」「测试」")
+check(all(s in big for s in ("**修了**", "**测试**", "**隐私**", "**体检**", "**面板**", "**AstrBot 4.30**", "默认行为变了的", "要你动手的")),
+      "v0.2.0 那一节各块都在：默认行为变了的、要你动手的、体检、面板、隐私、AstrBot 4.30、修了、测试")
+ids = set(re.findall(r"catchup-(?:\d{2}|C\d)", big))
+check(len(ids) >= 20 and all(re.fullmatch(r"catchup-(?:\d{2}|C\d)", x) for x in ids), "v0.2.0 的「修了」带差距编号（catchup-NN）", sorted(ids))
 check(not re.search(r"\d{5,}", CHANGELOG), "CHANGELOG 里没有 5 位以上的数字（不贴号码）")
 
 # ═════════ G i18n ═════════

@@ -109,7 +109,7 @@
 判断逻辑在 core/（不依赖 AstrBot，可以单独测）。
 
 隐私（统一做法一.2）：日志、面板、/补回 一律打码（fishkit 的 Masker：群号 → 群#xxxx、QQ → 人#xxxx、名字只留首字、UMO 去号码），
-拼字在 core/view.py；日志再装一层兜底（5 位以上的数字换成 [号]）。/补回 群里只列本群的，私聊里的 AstrBot 管理员看全部，私聊里的普通人只看他自己的。
+拼字在 core/view.py；日志再装一层兜底（5 位以上的数字换成 [号]）。编号的盐只存本插件自己的数据目录（v0.2.1 起；同一个群在各插件里编号不一样）。/补回 群里只列本群的，私聊里的 AstrBot 管理员看全部，私聊里的普通人只看他自己的。
 
 存档（统一做法一.5）：data/plugin_data/<插件>/state.json，fishkit 的 JsonStore（临时文件 + fsync + 原子替换、每天一份 .bak、
 读坏了改名 .broken 留着、带 schema 版本号）；有变化最多 3 秒存一次（写盘放进线程），补完一次 / 关掉时马上存。
@@ -151,7 +151,7 @@ from .core.track import (ANY_PID, HISTORY_WHY, MAX_TRIES, NEVER_WHY, OPEN_SETTLE
                          drain, should_boot, strip_rec)
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_catchup"
-VERSION = "0.2.0"  # 跟 metadata.yaml 的 version（v0.2.0）、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对；这里不带 v：日志、体检自己加）
+VERSION = "0.2.1"  # 跟 metadata.yaml 的 version（v0.2.1）、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对；这里不带 v：日志、体检自己加）
 TAG = "[掉线补回]"
 AIGUARD = "astrbot_plugin_fatfish_aiguard"
 ALIVE = "astrbot_plugin_fatfish_alive"
@@ -214,8 +214,9 @@ class FatfishCatchup(Star):
         except Exception:
             self.data_dir = Path(os.getcwd()) / "data" / "plugin_data" / PLUGIN_NAME
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        # 打码用的盐：九个插件共用一份（data/plugin_data/fatfish_common/），写不了退回本插件自己的 data 目录（同一个群在每个插件里编号一样）
-        self.mask = fk.Masker.from_dir(self.data_dir, shared_dir=self.data_dir.parent / "fatfish_common")
+        # 打码用的盐：只存本插件自己的数据目录（插件市场规则：插件只写 data/plugin_data/<插件名>/；v0.2.1 起），
+        # 同一个群在各插件里编号不一样；写不了就只在内存里（重启后编号会变）。老版本放在共用目录里的那份盐不读、不删、不迁移
+        self.mask = fk.Masker.from_dir(self.data_dir)
         self.clock = fk.Clock(context)  # 跟 AstrBot 的 timezone 走：日志 / 面板里的几点、每日备份、账本按它分天
         self.state_file = self.data_dir / "state.json"
         # 存档（core/fk.py open_state）：原子写 + 每日 .bak + 坏档改名留着 + schema 迁移（v0.1.0 的先备份再迁移）

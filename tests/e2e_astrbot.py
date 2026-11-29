@@ -24,7 +24,7 @@
   I 面板里改配置（热重载）：不跑开机补回；关掉「模型出错没回上的也补」以后出错的不记、不补
   J 默认配置：全局故障（402 欠费）别的会话回上一句 → 跨会话补；补回那一轮又出错 → 不发进群、不 @
   最后两条（统一做法五.2）：日志里没有本插件的 Traceback；隐私守护（本插件的日志行、它发出去的每一条、面板 state / doctor / spend
-      的 JSON 里没有测试号码和名字）
+      的 JSON 里没有测试号码和名字）；AstrBot 停了以后再看一眼：data/plugin_data 下除了本插件（和一起装的插件）的目录没有别的
   别的几样（体检、演习、会话开关、撤回、流式、引用 / 带图、串行派发、被杀、热重载补到一半…）在 tests/e2e_rules.py、tests/e2e_dispatch.py
 用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep] [--alone（不装别的插件）] [--sib 别的鱼力max 插件所在的文件夹 …]
   别的鱼力max 插件（认 AI / 群管说了算 / 活人感）默认在这个插件旁边找；--sib 可以多给几个文件夹
@@ -780,6 +780,16 @@ async def main():
         stop(proc)
         await runner.cleanup()
         log.close()
+
+    # 只写自己的目录（插件市场规则：插件只写 data/plugin_data/<插件名>/）：AstrBot 停了以后看 data/plugin_data。
+    # 一起装的鱼力max 插件（不带 --alone 时）各有各的目录，照 data/plugins 下装了的放过；老版本共用的 fatfish_common 一律算
+    pdata, plugins = ROOT / "data" / "plugin_data", ROOT / "data" / "plugins"
+    installed = {p.name for p in plugins.iterdir() if p.is_dir()} if plugins.is_dir() else set()
+    stray = [p.name + ("/" if p.is_dir() else "") for p in (sorted(pdata.iterdir()) if pdata.is_dir() else [])
+             if not (p.is_dir() and (p.name == PNAME or p.name in installed) and p.name != "fatfish_common")]
+    check(not stray and (pdata / PNAME / "fishkit_mask_salt.txt").is_file(),
+          f"只写自己的目录：跑完以后 data/plugin_data 下除了 {PNAME}（和一起装的插件各自的目录）没有别的目录或文件（没建 fatfish_common），"
+          "打码的盐在本插件目录里", stray)
 
     ok = sum(1 for c, _ in RES if c)
     bad = [m for c, m in RES if not c]

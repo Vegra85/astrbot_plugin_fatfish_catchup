@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """隐私（打码、按谁在看过滤）的单测（不用装 AstrBot）：python tests/test_privacy.py [插件目录 默认上一层]
 
-  A 编号：同一个号两次编码一样、换个实例（重启）也一样、换了盐就不一样；编号里没有原号；盐存在共用目录，写不了退回插件自己的
+  A 编号：同一个号两次编码一样、换个实例（重启）也一样、换了盐就不一样；编号里没有原号；盐只存本插件自己的数据目录
+    （老的 fatfish_common 不读、不动；plugin_data 下不多建东西），写不了只在内存里
   B 称呼打码：群「群#xxxx 小*」、私聊「私聊 阿*」、没名字「人#xxxx」；新记录存结构化的原值 + 算好的打码 where
   C 老记录重打一遍码：「群 7001 小橙」→「群#xxxx 小*」、「私聊 阿木」→「私聊 阿*」、note 里的号码；再跑一遍结果不变（幂等）
   D 按 fk.reply_policy 过滤：群里只见本群、私聊的 AstrBot 管理员见全部、私聊的普通人只见自己的（外加条数）；
@@ -62,18 +63,32 @@ check(M.gid("70001") != M.gid("70002") and M.gid("70001").startswith("群#") and
 codes = [M.gid("70001"), M.uid("20002"), M.umo("napcat:GroupMessage:70001"), M.umo("napcat:FriendMessage:10001")]
 check(not any(fk.find_raw_ids(c) for c in codes) and not any(x in c for c in codes for x in ("70001", "20002", "10001")),
       "编码里没有原号（也没有 5 位以上的数字）", codes)
+MAIN_SRC = (ROOT / "main.py").read_text(encoding="utf-8")
+check("shared_dir" not in MAIN_SRC and "fatfish_common" not in MAIN_SRC and "data_dir.parent" not in MAIN_SRC
+      and "Masker.from_dir(self.data_dir)" in MAIN_SRC,
+      "main.py：盐只用本插件的数据目录（Masker.from_dir(self.data_dir)；不传 shared_dir、不碰 data_dir.parent：插件市场规则）")
 with tempfile.TemporaryDirectory() as td:
-    d = Path(td) / "plugin_data" / "astrbot_plugin_fatfish_catchup"
+    pd = Path(td) / "plugin_data"
+    d = pd / "astrbot_plugin_fatfish_catchup"
     d.mkdir(parents=True)
-    shared = d.parent / "fatfish_common"
-    m1 = fk.Masker.from_dir(d, shared_dir=shared)
-    m2 = fk.Masker.from_dir(d, shared_dir=shared)
-    check(any(shared.iterdir()) and not m1.ephemeral and m1.gid("70001") == m2.gid("70001"),
-          "盐存在共用目录 fatfish_common（九个插件同一个群同一个编号），再读一次还是那份", [p.name for p in shared.iterdir()])
+    old = pd / "fatfish_common"  # 老版本九个插件共用的盐：留着不读、不删、不迁移
+    old.mkdir()
+    (old / "fishkit_mask_salt.txt").write_text("old-shared-salt-for-unit-test", encoding="utf-8")
+    m1 = fk.Masker.from_dir(d)
+    m2 = fk.Masker.from_dir(d)
+    check((d / "fishkit_mask_salt.txt").is_file() and not m1.ephemeral and m1.gid("70001") == m2.gid("70001"),
+          "盐存在本插件自己的数据目录（fishkit_mask_salt.txt），再读一次还是那份（重启以后编号不变）", [p.name for p in d.iterdir()])
+    check(m1.gid("70001") != fk.Masker("old-shared-salt-for-unit-test").gid("70001")
+          and (old / "fishkit_mask_salt.txt").read_text(encoding="utf-8") == "old-shared-salt-for-unit-test",
+          "老的 fatfish_common 那份盐：不读（编号换了一套）、也不动它（不删、不改、不迁移）")
+    check(sorted(p.name for p in pd.iterdir()) == ["astrbot_plugin_fatfish_catchup", "fatfish_common"]
+          and sorted(p.name for p in old.iterdir()) == ["fishkit_mask_salt.txt"],
+          "plugin_data 下没多出别的目录或文件（只写本插件自己的目录）", sorted(p.name for p in pd.iterdir()))
     blocker = Path(td) / "not_a_dir"
     blocker.write_text("x", encoding="utf-8")
-    m3 = fk.Masker.from_dir(d, shared_dir=blocker / "fatfish_common")
-    check(not m3.ephemeral and any(d.iterdir()), "共用目录写不了：退回插件自己的 data 目录", [p.name for p in d.iterdir()])
+    m3 = fk.Masker.from_dir(blocker / "sub")
+    check(m3.ephemeral and m3.gid("70001").startswith("群#") and sorted(p.name for p in Path(td).iterdir()) == ["not_a_dir", "plugin_data"],
+          "本插件的目录写不了：盐只在内存里（照样打码，重启后编号会变），不往别处找地方写", sorted(p.name for p in Path(td).iterdir()))
 
 print("\n[B 称呼打码]")
 g = N.mask_where("group", "70001", "20002", "小橙", M)

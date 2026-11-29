@@ -9,6 +9,7 @@
   Bot         AstrBot 起停（临时目录、随机端口；stop = SIGTERM、kill = SIGKILL）、读日志、面板接口（jwt）、改存档的心跳
   Res         每条打印「[过] / [没过] / [没测]」，最后汇总、有没过就退出码 1 并保留临时目录
   leaks       隐私守护：在一堆字里找测试用过的号码、名字、群名
+  stray_plugin_data / own_salt  只写自己的目录：跑完以后 data/plugin_data 下除了本插件的目录没别的；盐在本插件目录里
 号码都是编的（5 位以内），名字、群名都是编的；对时间敏感的等待一律乘 E2E_SLOW（统一做法五.2：默认 1，CI 设 2）
 """
 
@@ -585,6 +586,25 @@ def tracebacks(text):
             body.append(ln)
         out.append("\n".join(body))
     return out
+
+
+def stray_plugin_data(root):
+    """只写自己的目录（插件市场规则：插件只写 data/plugin_data/<插件名>/）：跑完以后 data/plugin_data 下不归「装了的插件」各自目录的
+    → [名字]（目录带 /）。装了的插件 = data/plugins 下的目录（这几个 e2e 只装本插件）；老版本九个插件共用的 fatfish_common 一律算"""
+    pd = Path(root) / "data" / "plugin_data"
+    plugins = Path(root) / "data" / "plugins"
+    installed = {p.name for p in plugins.iterdir() if p.is_dir()} if plugins.is_dir() else set()
+    out = []
+    for p in sorted(pd.iterdir()) if pd.is_dir() else []:
+        if p.is_dir() and (p.name == PNAME or p.name in installed) and p.name != "fatfish_common":
+            continue
+        out.append(p.name + ("/" if p.is_dir() else ""))
+    return out
+
+
+def own_salt(root):
+    """本插件打码用的盐（fishkit 的 Masker.from_dir：只存本插件自己的数据目录）在不在"""
+    return (Path(root) / "data" / "plugin_data" / PNAME / "fishkit_mask_salt.txt").is_file()
 
 
 def leaks(texts, numbers=(), names=()):

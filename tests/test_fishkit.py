@@ -296,9 +296,16 @@ d1, shared = TMP / "p1", TMP / "shared"
 ma = fk.Masker.from_dir(d1)
 mb = fk.Masker.from_dir(d1)
 check(not ma.ephemeral and ma.gid(GID) == mb.gid(GID), "盐写进数据目录，重启后编号不变")
-ms1 = fk.Masker.from_dir(TMP / "p2", shared_dir=shared)
-ms2 = fk.Masker.from_dir(TMP / "p3", shared_dir=shared)
-check(ms1.gid(GID) == ms2.gid(GID) and ms1.gid(GID) != ma.gid(GID), "给 shared_dir：几个插件用同一份盐，同一个群编号一样")
+ms1 = fk.Masker.from_dir(TMP / "p2")
+ms2 = fk.Masker.from_dir(TMP / "p3")
+check(ms1.gid(GID) != ms2.gid(GID) and (TMP / "p2" / "fishkit_mask_salt.txt").is_file() and not shared.exists(),
+      "v1.1.2：盐只存插件自己的目录（市场规则），两个插件各一份、编号不一样；不建共用目录")
+try:
+    fk.Masker.from_dir(TMP / "p4", shared_dir=shared)
+    _sd = False
+except TypeError:
+    _sd = True
+check(_sd and not shared.exists(), "v1.1.2：from_dir 不再收 shared_dir（传了就报错，不会悄悄写到别的目录）")
 mz = fk.Masker.from_dir(None)
 check(mz.ephemeral and mz.gid(GID).startswith("群#"), "没地方存盐：只在内存里（ephemeral=True）")
 

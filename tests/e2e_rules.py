@@ -16,7 +16,7 @@
       4.29.4 跑同一段：中文报错 + 人格文案（发送前认文字那一路）
   I 打开流式输出（重启）：补回那一轮照样 @ 人（这一轮按非流式发：假模型收到的请求不带 stream）；/补回 体检 报「流式输出」警告
   最后两条：日志里没有本插件的 Traceback；隐私守护（本插件的日志行、它发出去的每条、面板 state / doctor / spend 的 JSON：
-      搜不到测试号码、名字、群名）
+      搜不到测试号码、名字、群名）；AstrBot 停了以后再看一眼：data/plugin_data 下除了本插件的目录没有别的（只写自己的目录，盐也在里面）
 用法：python tests/e2e_rules.py [插件目录 默认上一层] [--keep] [--alone（没有兄弟插件逻辑，忽略）]
   需要装了 astrbot 的 Python（先找 python 旁边的 astrbot，没有再找 PATH）；只在临时文件夹里跑，不连外网，端口随机；等待乘 E2E_SLOW
 """
@@ -312,6 +312,10 @@ async def main():
     finally:
         bot.close()
         await model.stop()
+    # 只写自己的目录（插件市场规则：插件只写 data/plugin_data/<插件名>/）：AstrBot 停了以后看 data/plugin_data
+    stray = F.stray_plugin_data(bot.root)
+    check(not stray and F.own_salt(bot.root),
+          f"只写自己的目录：跑完以后 data/plugin_data 下除了 {PNAME} 没有别的目录或文件（没建 fatfish_common），打码的盐在本插件目录里", stray)
     R.finish(bot.root)
 
 

@@ -19,6 +19,7 @@
     用 window.AstrBotPluginView；等桥 5 秒、15 秒轮询、不在前台暂停、正在填的时候不刷；「显示完整号码」默认关、5 分钟自动关、黄条；
     五个标签页（默认停在总览）；深色主题、表格横向滚动；按钮只传 op / 分钟（不传号码）；内联脚本过语法检查（装了 node / deno 才查）
   H 文件里没有 6 位以上的数字；core/view.py 不 import fishkit
+  最后：只写自己的目录 —— F 段装过的每个假 AstrBot，data 下只有 plugin_data/<本插件>（打码的盐也在里面，没建 fatfish_common）
 测试里的号码、名字都是编的（5 位以内的数，「阿木」「小橙」这类）。
 """
 
@@ -744,6 +745,14 @@ async def main():
     check(not raw_ids(t) and not leaked, "整个过程的日志里没有号码、没有全名", (raw_ids(t)[:3], leaked[:3]))
     for q in PLUGINS:
         await q.terminate()
+    # 只写自己的目录（插件市场规则：插件只写 data/plugin_data/<插件名>/）：每个假 AstrBot 的 data 下只有 plugin_data/<本插件>，盐也在里面
+    roots = sorted(x for x in Path(TMP.name).iterdir() if x.is_dir() and (x / "plugin_data").is_dir())
+    stray = [f"{x.name}/{y.relative_to(x)}" for x in roots for y in x.iterdir() if y.name != "plugin_data"]
+    stray += [f"{x.name}/plugin_data/{y.name}" for x in roots for y in (x / "plugin_data").iterdir() if y.name != MAIN.PLUGIN_NAME]
+    salted = [x.name for x in roots if (x / "plugin_data" / MAIN.PLUGIN_NAME / "fishkit_mask_salt.txt").is_file()]
+    check(len(roots) == len(PLUGINS) and not stray and len(salted) == len(roots),
+          f"装过 {len(PLUGINS)} 次插件：data 下只有 plugin_data/{MAIN.PLUGIN_NAME}（没建 fatfish_common、没往别处写），打码的盐也在本插件目录里",
+          (stray[:6], salted, [x.name for x in roots]))
 
 
 try:
