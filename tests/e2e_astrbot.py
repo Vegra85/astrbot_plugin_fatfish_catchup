@@ -480,8 +480,10 @@ async def main():
         await qq.say("private", B, B, "/补回")
         got = await qq.wait_sent(t0, "private", B)
         s = got[-1][2] if got else ""
+        first = s.splitlines()[0] if s else ""
         check("AstrBot 重启" in s and "只列你自己的" in s and not any(x in s for x in ("阿*（2 条）", "阿木", "阿乐", str(G1)))
-              and "AstrBot 管理员、群主可看" in s.splitlines()[0], "/补回（私聊里的普通人）：只列他自己的；第一行不叫他去发 /补回 体检（他看不了）", s)
+              and first.startswith("体检：") and "发 /补回 体检" not in first and (first == "体检：正常" or "AstrBot 管理员、群主可看" in first),
+              "/补回（私聊里的普通人）：只列他自己的；第一行不叫他去发 /补回 体检（他看不了）", s)
         await asyncio.sleep(4)
         stop(proc)
         n0, t_up = len(calls), time.time()
@@ -540,6 +542,31 @@ async def main():
             async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
                 raw = json.dumps(await r.json(content_type=None), ensure_ascii=False)
             check(r.status == 200 and "/_t/" in raw, "面板页 panel 认出来了", raw[:300])
+            # 共用的面板外壳是 index.html 旁边的 fishkit_panel.js（相对路径，统一做法十.2）：从 AstrBot 发页面的那个带 token 的地址拿，两个文件都要拿得到
+            m = re.search(r'(/api/v1/plugins/[^"\s]+?/views/panel/_t/[^"\s/]+/)', raw)
+            page_url = f"http://127.0.0.1:{DASH_PORT}{m.group(1)}" if m else ""
+            html = js = ctype = ""
+            st_html = st_js = 0
+            if page_url:
+                async with s.get(page_url) as r:
+                    st_html, html = r.status, await r.text()
+                async with s.get(page_url + "fishkit_panel.js") as r:
+                    st_js, js, ctype = r.status, await r.text(), r.headers.get("Content-Type", "")
+            local = (PLUGIN_SRC / "views" / "panel" / "fishkit_panel.js").read_text(encoding="utf-8")
+            check(st_html == 200 and '<script src="fishkit_panel.js"></script>' in html and "FishPanel.mount(" in html and "bridge-sdk.js" in html,
+                  "从 AstrBot 的面板地址拿 index.html：200，引着同目录的 fishkit_panel.js、调 FishPanel.mount，AstrBot 插上了桥",
+                  (st_html, page_url[-60:], html[:200]))
+            check(st_js == 200 and js == local and "javascript" in ctype,
+                  "同一个带 token 的地址拿 fishkit_panel.js（相对路径）：200、内容跟插件里的一模一样、按脚本发", (st_js, ctype, len(js), len(local)))
+            for ep in ("doctor", "spend"):
+                async with s.get(f"{base}/{ep}", headers=hdr) as r:
+                    dd = ((await r.json(content_type=None)) or {}).get("data") or {}
+                if ep == "doctor":
+                    check(r.status == 200 and dd.get("headline") and set(dd.get("summary") or {}) == {"error", "warn", "info", "ok", "skip"}
+                          and isinstance(dd.get("peers"), dict), "GET doctor：一句话状态（headline）、五级个数、同类插件（peers）", str(dd)[:300])
+                else:
+                    check(r.status == 200 and (dd.get("brief") or {}).get("off") is True and dd.get("rows"),
+                          "GET spend：brief.off（状态块写「默认不额外调模型」）、「补回那一轮」那一行", str(dd)[:300])
         await asyncio.sleep(4 * SLOW)
         st = json.loads(state_file.read_text(encoding="utf-8"))
         check(st.get("done") and st.get("outages"), "补过的、掉线记录存在 data/plugin_data 里", list(st))

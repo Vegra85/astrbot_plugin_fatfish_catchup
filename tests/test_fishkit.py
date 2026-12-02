@@ -1766,6 +1766,432 @@ check(fk.force_non_streaming(WakeupEvent("cron")) is False, "4.30 唤醒事件�
 check(fk.panel_reveal(fk.Masker("s" * 16), ["x"])["ok"] is False, "reveal 的 body 不是 dict：拒绝")
 check(fk.clip(f"{UID}{GID}", 6) == "[号]", "两个号连在一起：整段打掉，不截出碎片")
 
+# ══════════════════════════════════════ 1.2.0 体检分级 ══════════════════════════════════════
+import re  # noqa: E402
+
+print("[1.2.0 体检分级：四级、一句话状态、/短名 第一行、聊天格式、开机日志（统一做法十.1）]")
+check(fk.CHECK_LEVELS == ("error", "warn", "info", "ok", "skip")
+      and fk.CHECK_NAMES == {"error": "要处理", "warn": "建议", "info": "提示", "ok": "正常", "skip": "查不了"},
+      "CHECK_LEVELS：error / warn / info / ok / skip，叫法 要处理 / 建议 / 提示 / 正常 / 查不了")
+
+
+def ck_item(status, title, **kw):
+    return dict({"status": status, "title": title}, **kw)
+
+
+E1 = ck_item("error", "「流式输出」开着", why="补回那一轮不会 @ 人", fix="关掉；或者把「不支持流式回复的平台」选成「关闭流式回复」。",
+             where="AstrBot 配置 → AI → 其他配置 →「流式输出」")
+E2 = ck_item("error", "没有 QQ（aiocqhttp）平台", fix="加一个 OneBot v11 平台", where="AstrBot 面板 →「机器人」")
+W1 = ck_item("warn", "它的名字没填", why="群里只叫名字、没 @ 它的不补", fix="填上它在群里的外号", where="本插件配置 →「它的名字 / 外号」",
+             faq={"q": "叫它名字没反应", "a": "填上外号"})
+W2 = ck_item("warn", "判断在用对话模型", short="选个便宜的", fix="本插件配置里选一个便宜的模型。很长很长的说明")
+I1 = ck_item("info", "AstrBot 管理员里没有 QQ 号")
+OLDTIP = ck_item("ok", "老写法的提示", tip=True)
+OK1, SK1 = ck_item("ok", "存档能读能写"), ck_item("skip", "版本读不到")
+check(fk.check_level(OLDTIP) == "info" and fk.check_level({"status": "oops"}) == "skip" and fk.check_level("x") == "skip",
+      "check_level：老写法 status=ok + tip=True 当 info；认不出的 status、不是 dict → skip")
+check([x["title"] for x in fk.check_sort([OK1, I1, W1, SK1, E1, W2, "x"])]
+      == [E1["title"], W1["title"], W2["title"], I1["title"], OK1["title"], SK1["title"]],
+      "check_sort：要处理 → 建议 → 提示 → 正常 → 查不了，同一级保持原顺序，不是 dict 的丢掉")
+c_all = fk.check_counts([E1, W1, W2, I1, OLDTIP, OK1, OK1, SK1, None, "x"])
+check(c_all == {"error": 1, "warn": 2, "info": 2, "ok": 2, "skip": 1}, "check_counts：各级几项（老写法的提示算进 info）", c_all)
+check(fk.check_counts([]) == {"error": 0, "warn": 0, "info": 0, "ok": 0, "skip": 0} and fk.check_counts(None)["ok"] == 0, "check_counts：空的全是 0")
+
+print("  · 一句话状态（check_headline）")
+items_ok = [I1, OK1, SK1]
+check(fk.check_headline(fk.check_counts(items_ok), items_ok) == "正常", "没有 error / warn（只有提示、正常、查不了）→「正常」")
+items_e = [W1, E1, E2, I1]
+hl = fk.check_headline(fk.check_counts(items_e), items_e)
+check(hl == "有 2 件事要处理：「流式输出」开着 → 关掉", "有 error →「有 N 件事要处理：<第一件的标题> → <怎么改，短>」（fix 取到第一个「；」为止）", hl)
+items_w = [OK1, W2, W1]
+hl = fk.check_headline(fk.check_counts(items_w), items_w)
+check(hl == "有 2 条建议：判断在用对话模型 → 选个便宜的", "只有 warn →「有 N 条建议：<第一条的标题> → <怎么改，短>」（有 short 用 short）", hl)
+hl = fk.check_headline(None, [W1])
+check(hl == "有 1 条建议：它的名字没填 → 填上它在群里的外号", "counts 给 None：按 items 现数", hl)
+hl = fk.check_headline({"error": 1}, [ck_item("error", "没写怎么改")])
+check(hl == "有 1 件事要处理：没写怎么改", "没有 fix / short：只写标题，不带「→」", hl)
+hl = fk.check_headline(None, [ck_item("error", "很长" * 30, fix="改" * 50)])
+check(len(hl) < 90 and hl.count("…") == 2, "标题截到 40 个字、怎么改截到 30 个字（带省略号）", hl)
+
+print("  · /短名 第一行（check_status_line）")
+check(fk.check_status_line(fk.check_counts(items_ok), "/补回 体检") == "体检：正常", "没有 error / warn →「体检：正常」")
+check(fk.check_status_line({"error": 1, "warn": 2}, "/补回 体检") == "体检：有 1 件事要处理、2 条建议（发 /补回 体检 看）",
+      "有 error、warn →「体检：有 1 件事要处理、2 条建议（发 /补回 体检 看）」")
+check(fk.check_status_line({"error": 3, "warn": 0}, "/补回 体检") == "体检：有 3 件事要处理（发 /补回 体检 看）", "只有 error →「体检：有 3 件事要处理（发 … 看）」")
+check(fk.check_status_line({"warn": 2, "info": 5}, "/补回") == "体检：有 2 条建议（发 /补回 体检 看）",
+      "只有 warn →「体检：有 2 条建议（发 … 看）」；cmd 只写「/补回」也补上「体检」；提示不算进去")
+
+print("  · 聊天里的体检（check_chat）")
+rep = {"name": "鱼力max · 掉线补回", "version": "v0.3.0", "astrbot": "4.29.4", "items": [OK1, W1, I1, E1, W2, OK1, SK1]}
+want = "\n".join([
+    "鱼力max · 掉线补回 v0.3.0 体检（AstrBot 4.29.4）：有 1 件事要处理、2 条建议",
+    "【要处理】1.「流式输出」开着",
+    "  影响：补回那一轮不会 @ 人",
+    "  改：AstrBot 配置 → AI → 其他配置 →「流式输出」→ 关掉；或者把「不支持流式回复的平台」选成「关闭流式回复」。",
+    "【建议】2. 它的名字没填",
+    "  影响：群里只叫名字、没 @ 它的不补",
+    "  改：本插件配置 →「它的名字 / 外号」→ 填上它在群里的外号",
+    "【建议】3. 判断在用对话模型",
+    "  改：本插件配置里选一个便宜的模型。很长很长的说明",
+    "另有 1 条提示、2 项正常、1 项查不了（面板「体检明细」里看）",
+    "只读，没改任何设置。",
+])
+got = fk.check_chat(rep)
+check(got == want, "聊天格式逐字对：头一行带名字、版本、AstrBot 版本和汇总；要处理在前；标题是「开头的不空格；提示、正常只数个数；末行只读", got)
+got = fk.check_chat({"items": [OK1, I1]}, name="鱼力max · 群管说了算", version="v0.3.0", astrbot="4.30.0b2")
+check(got == "鱼力max · 群管说了算 v0.3.0 体检（AstrBot 4.30.0b2）：正常\n另有 1 条提示、1 项正常（面板「体检明细」里看）\n只读，没改任何设置。",
+      "没有问题：头一行「正常」；name / version / astrbot 用参数给的", got)
+many = [ck_item("warn", f"建议 {i}") for i in range(5)] + [ck_item("error", f"要处理 {i}") for i in range(3)]
+got = fk.check_chat({"name": "X", "version": "v1", "astrbot": "4.29.4", "items": many})
+gl = got.split("\n")
+check(gl[0].endswith("：有 3 件事要处理、5 条建议") and gl[1] == "【要处理】1. 要处理 0" and gl[3] == "【要处理】3. 要处理 2"
+      and gl[4] == "【建议】4. 建议 0" and gl[6] == "【建议】6. 建议 2" and gl[7] == "还有 2 条，去面板「体检明细」看"
+      and gl[-1] == "只读，没改任何设置。" and len(gl) == 9,
+      "超过 6 条：只列 6 条（要处理在前），多的写「还有 N 条，去面板「体检明细」看」；没有提示 / 正常就不写「另有」那行", got)
+got = fk.check_chat({"name": "X", "version": "v1", "astrbot": "4.29.4", "items": many + [OK1]}, limit=2, panel=False)
+check(got.split("\n")[3] == "还有 6 条，没列出来" and "另有 1 项正常\n" in got and "面板" not in got,
+      "limit=2、panel=False（没有面板）：不叫人去面板看", got)
+got = fk.check_chat({"name": "X", "items": [ck_item("error", "号码 " + "1" * 9 + " 出事了", why="影响 " + "2" * 7, fix="改")]})
+check(fk.find_raw_ids(got) == [] and "（AstrBot ?）" in got, "聊天里 5 位以上的数字一律打掉；没有 AstrBot 版本写「?」", got)
+check(not re.search("[\U0001F300-\U0001FAFF]", fk.check_chat(rep)), "不用 emoji")
+
+print("  · 开机日志（check_log）")
+lg = fk.check_log(rep, cmd="/补回 体检", why="开机")
+check(len(lg) == 4 and lg[0].startswith("体检【要处理】「流式输出」开着：补回那一轮不会 @ 人 改：AstrBot 配置")
+      and lg[1].startswith("体检【建议】它的名字没填：") and lg[2].startswith("体检【建议】判断在用对话模型 改：")
+      and lg[3] == "体检（开机）：有 1 件事要处理、2 条建议；另有 1 条提示、2 项正常、1 项查不了；发 /补回 体检 看明细（只读，没改任何设置）",
+      "check_log：只写 error / warn（提示不写成警告），最后一行汇总", lg)
+lg = fk.check_log({"items": [I1, OK1]}, cmd="/补回 体检", why="平台加载完")
+check(lg == ["体检（平台加载完）：正常；另有 1 条提示、1 项正常；发 /补回 体检 看明细（只读，没改任何设置）"], "没有问题：只有一行汇总", lg)
+lg = fk.check_log({"items": [ck_item("warn", "w", now="现在 " + "3" * 8)]})
+check(len(lg) == 2 and "（现在：现在 [号]）" in lg[0] and lg[1] == "体检：有 1 条建议（只读，没改任何设置）", "带「现在」；号码打掉；没给 cmd / why 也能写", lg)
+
+print("  · 改哪项、钱")
+check(fk.check_fix_text({"where": "本插件配置 →「A」", "fix": "打开"}) == "本插件配置 →「A」→ 打开"
+      and fk.check_fix_text({"where": "AstrBot 面板", "fix": "看日志"}) == "AstrBot 面板 → 看日志"
+      and fk.check_fix_text({"fix": "只有怎么改"}) == "只有怎么改" and fk.check_fix_text(None) == "",
+      "check_fix_text：去哪改 → 怎么改（」或）结尾不再空格）；只有一样就写一样")
+check([fk.money_cny(x) for x in (0, None, "x", -1, 1e-8, 1e-4, 0.0028, 1, 2000)]
+      == ["¥0", "¥0", "¥0", "¥0", "<¥0.0001", "¥0.0007", "¥0.02", "¥7.20", "¥1.4万"],
+      "money_cny：美元按 7.2 折成「¥0.02」这种写法，不出现 5 位以上的连续数字",
+      [fk.money_cny(x) for x in (0, None, "x", -1, 1e-8, 1e-4, 0.0028, 1, 2000)])
+check(fk.money_cny(1, rate=7) == "¥7.00" and fk.USD_CNY == 7.2, "money_cny：汇率可以自己给")
+check(all(no_ids(t) for t in (fk.check_chat(rep), "\n".join(fk.check_log(rep, cmd="/补回 体检")), fk.check_headline(None, items_e))),
+      "体检的几段字里没有测试号码")
+
+# ══════════════════════════════════════ 1.3.0 面板操控、去改、去哪改 ══════════════════════════════════════
+print("[1.3.0 AstrBot 位置表：两版的点法、直达地址、页内搜什么（统一做法十一.1）]")
+check([fk.astr_ver(v) for v in ("4.29.4", "v4.29.0", "4.30.0b2", "4.30.0-beta.2", "4.31.1", "", None, "x")]
+      == ["4.29", "4.29", "4.30", "4.30", "4.30", "", "", ""], "astr_ver：4.30 及以后用 4.30 那套，读不到 → ''")
+w = fk.astr_where("provider_settings.streaming_response", "4.29.4")
+check(w["text"] == "配置文件 → AI → 通用设置 → 消息处理 →「流式输出」" and w["hash"] == "/config" and w["search"] == "流式输出"
+      and w["nav"] == "左侧「配置文件」"
+      and w["steps"] == ["点「AI」→「通用设置」→「消息处理」", "在 AI 页下半块「通用设置」里，往下滚", "找到「流式输出」（也可以右上搜「流式输出」）",
+                         "改完点右下角的软盘图标（保存配置）"],
+      "流式输出：「配置文件 → AI → 通用设置 → 消息处理 →「流式输出」」（WebUI 的 AI 页没有「其他配置」）；直达 #/config；先往下滚再找", w)
+w = fk.astr_where("timezone", "4.30.0b2")
+check(w["text"] == "系统设置（左侧栏最底下）→ 常规 → 基础运行 →「时区」" and w["hash"] == "/settings" and w["search"] == ""
+      and w["nav"] == "左侧栏最底下「系统设置」（默认就在「常规」）"
+      and w["steps"] == ["「基础运行」里找到「时区」，填 IANA 时区名（比如 Asia/Shanghai）", "离开输入框就自动保存（这一页没有保存按钮）"],
+      "时区不在「配置文件」里：左侧栏最底下「系统设置」→ 常规 → 基础运行（那边没有搜索、没有保存按钮）", w)
+w29, w30, w0 = (fk.astr_where("session", v) for v in ("4.29.4", "4.30.0b2", ""))
+check(w29["text"] == "左侧「自定义规则」" and w29["hash"] == "/session-management"
+      and w30["text"] == "配置文件 →「管理会话配置映射」" and w30["hash"] == "/config?scope=sessions" and w30["nav"] == "左侧「配置文件」→「管理会话配置映射」"
+      and w0["text"] == "4.29：左侧「自定义规则」；4.30：配置文件 →「管理会话配置映射」",
+      "会话级设置：4.29.4 左侧「自定义规则」；4.30 在「配置文件」顶上「管理会话配置映射」（直达地址直接弹出）；不知道哪版 → 两版都写；"
+      "只有一层的写「左侧「X」」", (w29, w30, w0))
+check(fk.astr_where("platforms", "4.29.4")["text"] == "左侧「机器人」", "机器人页：「左侧「机器人」」（没有叫「平台」的菜单）")
+w29, w30 = fk.astr_where("platform_settings.forward_threshold", "4.29.4"), fk.astr_where("platform_settings.forward_threshold", "4.30.0b2")
+check(w29["text"] == "配置文件 → 平台与消息 → 基本 →「转发消息的字数阈值」"
+      and w30["text"] == "配置文件 → 平台与消息 → 基本 → 更多配置 →「转发消息的字数阈值」" and "4.30 收在这张卡片最后的「更多配置」里，先点开" in w30["steps"],
+      "4.30 把「转发消息的字数阈值」收进「基本」卡片最后的「更多配置」", (w29["text"], w30["text"]))
+check(fk.astr_where("agent.config.model.fallback_provider_ids", "4.30.0b2")["key"] == "agent.config.model.fallback_provider_ids"
+      and fk.astr_where("agent.config.model.fallback_provider_ids", "4.29.4")["key"] == "agent_runner.config.model.fallback_provider_ids"
+      and fk.astr_where("agent_runner.config.model.fallback_provider_ids", "4.29.4")["text"] == "配置文件 → AI → AstrBot 内置 AI → 模型 →「回退对话模型」",
+      "两版键名不一样的（回退对话模型）：两个键名都认得，key 给这一版真正的键")
+w = fk.astr_where("platform_settings.locale", "4.29.4")
+check(w["missing"] and w["text"] == "AstrBot 4.29 没有这一项" and w["hash"] == ""
+      and fk.astr_where("platform_settings.locale", "")["text"] == "4.29：没有这一项；4.30：配置文件 → 平台与消息 → 基本 →「系统语言」",
+      "这一版没有的（4.29.4 的「系统语言」）：照实说，不给地址", w)
+w = fk.astr_where("nope.key", "4.29.4")
+check(w["text"] == "配置文件（右上搜「nope.key」）" and w["hash"] == "/config" and w["steps"] == ["右上搜「nope.key」", "改完点右下角的软盘图标（保存配置）"],
+      "表里没有的键：退回「配置文件 → 右上搜键名」", w)
+check(fk.astr_where("update", "4.29.4")["text"] == "右上角「⋮ 选项」→「更新 AstrBot」" and fk.astr_where("update", "4.29.4")["hash"] == ""
+      and fk.astr_where("providers.decision", "4.30.0b2")["text"] == "模型提供商 →「判断」"
+      and fk.astr_where("admins_id", "4.30.0b2")["text"] == "配置文件 → 访问控制 → 管理员 →「管理员 ID」"
+      and fk.astr_where("pip", "4.29.4")["text"] == "数据与日志 → 日志 →「安装 Pip 库」"
+      and fk.astr_where("provider_settings.proactive_capability.add_cron_tools", "4.29.4")["text"]
+      == "配置文件 → AI → AstrBot 内置 AI → 能力 → 主动型能力 →「启用」",
+      "升级 AstrBot 在右上「⋮ 选项」里（没有直达地址）；判断模型在「模型提供商 → 判断」；主动型能力（不叫「主动型 Agent」）")
+OLD = ("服务提供商", "AI → 其他配置", "系统配置", "主动型 Agent", "会话管理", "AstrBot 配置", "AstrBot 面板")
+bad_old = []
+for k_ in fk.ASTR_WHERE:
+    for v_ in ("4.29.4", "4.30.0b2", ""):
+        w_ = fk.astr_where(k_, v_)
+        blob = " ".join([w_["text"], w_["nav"]] + list(w_["steps"]))
+        bad_old += [(k_, o) for o in OLD if o in blob]
+        if w_["hash"] and not w_["hash"].startswith("/"):
+            bad_old.append((k_, "hash " + w_["hash"]))
+check(not bad_old and len(fk.ASTR_WHERE) >= 60, f"位置表 {len(fk.ASTR_WHERE)} 条：没有一条写老叫法（服务提供商、AI → 其他配置、系统配置、主动型 Agent、会话管理…），"
+      "直达地址都是 #/ 开头", bad_old[:6])
+
+print("[1.3.0 本插件配置在哪：统一一种写法（插件卡片上的齿轮 → 组 →「项名」）]")
+SCH = {
+    "names": {"type": "list", "description": "它的名字"},
+    "show_advanced": {"type": "bool", "default": False, "description": "显示高级项"},
+    "enabled": {"type": "bool", "default": True, "description": "开启", "condition": {"show_advanced": True}},
+    "use_llm": {"type": "bool", "default": False, "description": "问模型", "condition": {"show_advanced": True}},
+    "pid": {"type": "string", "default": "", "_special": "select_provider", "description": "问哪个模型",
+            "condition": {"show_advanced": True, "use_llm": True}},
+    "daily": {"type": "int", "default": 100, "description": "每天最多几次", "condition": {"show_advanced": True}},
+    "mode": {"type": "string", "default": "a", "options": ["a", "b"], "labels": ["甲", "乙"], "description": "档位"},
+    "price": {"type": "float", "default": 0.1, "invisible": True, "description": "价格"},
+    "show_section": {"type": "string", "default": "none", "options": ["none", "black"], "labels": ["不调", "拉黑庭"], "description": "还要调别的"},
+    "basic": {"type": "object", "description": "基本", "items": {"x": {"type": "bool", "default": True, "description": "X 开关"}}},
+    "black": {"type": "object", "description": "拉黑庭", "condition": {"show_section": "black"}, "items": {
+        "show_advanced": {"type": "bool", "default": False, "description": "显示高级项"},
+        "on": {"type": "bool", "default": False, "description": "开启拉黑庭", "condition": {"show_advanced": True}}}},
+}
+PDIR = "astrbot_plugin_fatfish_x"
+pw = lambda k: fk.plugin_where(SCH, k, plugin=PDIR, name="鱼力max · 试试")  # noqa: E731
+check(pw("names")["text"] == "插件卡片上的齿轮 →「它的名字」" and pw("names")["hash"] == "/extension?open_config=" + PDIR
+      and pw("names")["nav"] == "左侧「插件」→「鱼力max · 试试」卡片底部的齿轮（插件配置）"
+      and pw("names")["steps"] == ["找到「它的名字」，改完点「保存并关闭」（会重载插件）"],
+      "默认露出的项：「插件卡片上的齿轮 →「项名」」，直达 #/extension?open_config=<目录名>（两版都直接弹出配置弹窗）", pw("names"))
+check(pw("enabled")["text"] == "插件卡片上的齿轮 →「开启」（先打开「显示高级项」）"
+      and pw("enabled")["steps"] == ["先打开「显示高级项」", "找到「开启」，改完点「保存并关闭」（会重载插件）"],
+      "平铺插件的高级项：带「（先打开「显示高级项」）」", pw("enabled"))
+check(pw("pid")["text"] == "插件卡片上的齿轮 →「问哪个模型」（先打开「显示高级项」、「问模型」）"
+      and pw("pid")["steps"][:2] == ["先打开「显示高级项」", "先打开「问模型」"],
+      "还要先开第二层开关的：写清先开哪个", pw("pid")["text"])
+check(pw("black.on")["text"] == "插件卡片上的齿轮 →「还要调别的」选「拉黑庭」→「开启拉黑庭」（先打开这一组的「显示高级项」）"
+      and pw("black.on")["steps"] == ["「还要调别的」下拉里选「拉黑庭」", "先打开这一组的「显示高级项」", "找到「开启拉黑庭」，改完点「保存并关闭」（会重载插件）"]
+      and pw("basic.x")["text"] == "插件卡片上的齿轮 →「基本」→「X 开关」",
+      "分组插件：「还要调别的」选哪块、组里的高级项要先开这一组的「显示高级项」；默认露出的组直接写组名", (pw("black.on"), pw("basic.x")["text"]))
+check(pw("price")["hidden"] and pw("price")["hash"] == "" and "不在配置页显示" in pw("price")["text"]
+      and pw("nope")["missing"] and pw("nope")["text"] == "插件卡片上的齿轮 →「nope」",
+      "invisible 的项：照实说配置页上没有（体检别叫人改这种）；schema 里没有的键 → missing")
+check(fk.card_where("reload", plugin=PDIR, name="鱼力max · 试试")["text"] == "左侧「插件」→「鱼力max · 试试」卡片底部的刷新图标（重载插件）"
+      and fk.card_where("toggle", plugin=PDIR, name="鱼力max · 试试")["text"] == "左侧「插件」→「鱼力max · 试试」卡片右上的开关（关闭插件 / 打开插件）"
+      and fk.card_where("config", plugin=PDIR, name="鱼力max · 试试")["hash"] == "/extension?open_config=" + PDIR,
+      "插件卡片上的按钮：重载插件是刷新图标、停用是右上的开关（没有叫「停用」「重启插件」的按钮）")
+pn = fk.panel_where("鱼力max · 试试", plugin=PDIR)
+check(pn["text"] == "WebUI 左侧「扩展功能」→「试试面板」" and pn["hash"] == "/plugin-view/" + PDIR + "/panel" and pn["title"] == "试试面板",
+      "面板在哪：「WebUI 左侧「扩展功能」→「X面板」」（给 QQ 里的回复、README 用）", pn)
+check(fk.where_text("plugin:enabled", schema=SCH, plugin=PDIR) == "插件卡片上的齿轮 →「开启」（先打开「显示高级项」）"
+      and fk.where_text("astrbot:timezone", astrbot="4.29.4") == "系统设置（左侧栏最底下）→ 常规 → 基础运行 →「时区」"
+      and fk.where_of("outside:NapCat 自己的网页")["text"] == "在 WebUI 外面：NapCat 自己的网页" and fk.where_of("outside:x")["hash"] == ""
+      and fk.where_of("peer:astrbot_plugin_other/它那一项")["hash"] == "/extension?open_config=astrbot_plugin_other"
+      and fk.where_of("panel:", name="鱼力max · 试试", plugin=PDIR)["text"] == "WebUI 左侧「扩展功能」→「试试面板」"
+      and fk.where_of("card:reload", name="鱼力max · 试试")["steps"] == ["点卡片底部的刷新图标（重载插件）"]
+      and fk.where_of("zzz") == {"text": "", "hash": "", "nav": "", "steps": []},
+      "where_of / where_text：plugin: / astrbot: / card: / panel: / peer: / outside: 都认，认不出 → 空")
+
+print("[1.3.0 体检项的「去改」：白名单里的项画控件，别的给直达地址 + 点法]")
+
+
+class SaveCfg(dict):
+    def __init__(self, *a, fail=False, **k):
+        super().__init__(*a, **k)
+        self.saves, self.fail = 0, fail
+
+    def save_config(self, replace_config=None):
+        if self.fail:
+            raise OSError("disk")
+        self.saves += 1
+
+
+class FakeProv:
+    def __init__(self, pid, mods, model="m"):
+        self.provider_config = {"id": pid, "modalities": mods}
+        self._m = model
+
+    def get_model(self):
+        return self._m
+
+    def meta(self):
+        return SimpleNamespace(id=self.provider_config["id"])
+
+    async def text_chat(self, **kw):
+        return None
+
+
+PROVS = [FakeProv("cheap", ["text", "tool_use"], "small-1"), FakeProv("big", ["text", "image", "tool_use"], "big-1"), FakeProv("legacy", [], "old-1")]
+MCTX = SimpleNamespace(get_all_providers=lambda: PROVS, get_using_provider=lambda: PROVS[1],
+                       get_provider_by_id=lambda i: next((p for p in PROVS if p.provider_config["id"] == i), None))
+td13 = Path(tempfile.mkdtemp(prefix="fk130_"))
+st13 = fk.JsonStore(td13 / "state.json")
+cfg13 = SaveCfg({"enabled": True, "daily": 100, "pid": "", "mode": "a", "black": {"on": False}})
+logs13 = []
+ce = fk.ConfEdit(cfg13, SCH, {"enabled": {}, "daily": {"min": 0, "max": 9999}, "pid": {}, "mode": {}, "black.on": {}, "names": {}},
+                 store=st13, context=MCTX, on_change=logs13.append, clock=lambda: 1000.0)
+g = fk.check_go({"ref": "plugin:daily"}, schema=SCH, plugin=PDIR, conf=ce)
+check(g["kind"] == "conf" and g["key"] == "daily" and g["type"] == "int" and g["value"] == 100 and g["min"] == 0 and g["max"] == 9999
+      and g["label"] == "每天最多几次" and g["hash"] == "/extension?open_config=" + PDIR and g["where"] == "插件卡片上的齿轮 →「每天最多几次」（先打开「显示高级项」）",
+      "白名单里的数字：kind=conf，带现在的值、范围、配置页的直达地址（面板画数字框）", g)
+g = fk.check_go({"ref": "plugin:pid"}, schema=SCH, plugin=PDIR, conf=ce)
+check(g["kind"] == "conf" and g["special"] == "select_provider" and g["value"] == "", "选模型（select_provider）：kind=conf，special 告诉面板画选模型的下拉", g)
+g = fk.check_go({"ref": "plugin:names"}, schema=SCH, plugin=PDIR, conf=ce)
+check(g["kind"] == "link" and g["hash"] == "/extension?open_config=" + PDIR,
+      "名单（list）就算写进白名单也不在面板改：给直达地址", g)
+g = fk.check_go({"ref": "astrbot:provider_settings.streaming_response"}, schema=SCH, plugin=PDIR, astrbot="4.30.0b2", conf=ce)
+check(g == {"kind": "link", "hash": "/config", "nav": "左侧「配置文件」", "steps": fk.astr_where("provider_settings.streaming_response", "4.30")["steps"],
+            "search": "流式输出", "where": "配置文件 → AI → 通用设置 → 消息处理 →「流式输出」"},
+      "AstrBot 自己的设置：kind=link（复制直达地址 + 点法），面板里不改", g)
+check(fk.check_go({"ref": "plugin:enabled", "go_ref": "plugin:daily"}, schema=SCH, plugin=PDIR, conf=ce)["key"] == "daily"
+      and fk.check_go({"title": "没有 ref"}, schema=SCH) is None and fk.check_go({"ref": "plugin:enabled"}, schema=SCH, plugin=PDIR)["kind"] == "link",
+      "go_ref 盖过 ref；没有 ref → None；不给白名单 → 一律 link")
+rep13 = {"name": "鱼力max · 试试", "astrbot": "4.29.4", "items": [{"status": "warn", "title": "a", "ref": "plugin:pid"},
+                                                                   {"status": "info", "title": "b", "ref": "astrbot:timezone"}, {"status": "ok", "title": "c"}]}
+att = fk.check_attach(rep13, schema=SCH, plugin=PDIR, conf=ce, models=fk.model_choices(MCTX))
+check([x.get("go", {}).get("kind") for x in att["items"]] == ["conf", "link", None] and "go" not in rep13["items"][0]
+      and [m["id"] for m in att["models"]] == ["cheap", "big", "legacy"] and att["items"][1]["go"]["hash"] == "/settings",
+      "check_attach：每项补 go（没 ref 的不补），不改原来那份（缓存着的体检结果）；有选模型的控件才带 models", att)
+check("models" not in fk.check_attach({"items": [{"ref": "plugin:daily"}]}, schema=SCH, conf=ce, models=[{"id": "x"}]),
+      "没有选模型的控件：不带 models")
+
+print("[1.3.0 面板改本插件配置（ConfEdit：白名单、按 schema 校验、save_config、被弹窗盖回去时提示）]")
+r = ce.set("daily", 50)
+check(r["ok"] and cfg13["daily"] == 50 and cfg13.saves == 1 and r["old"] == 100 and r["new"] == 50
+      and r["msg"] == "改好了：「每天最多几次」100 → 50，马上生效（不用重载插件）。另一个标签页里还开着本插件的配置弹窗的话，先关掉、别点保存（会把这里改的盖回去）。"
+      and r["undo"] == {"op": "set_conf", "key": "daily", "value": 100} and logs13 and logs13[-1]["key"] == "daily",
+      "改数字：写进同一个配置对象、save_config 一次（不重载插件）、回执逐字对、带撤销、on_change 拿去记审计", r)
+r = ce.set("daily", 50)
+check(r["ok"] and r["msg"] == "「每天最多几次」本来就是 50，没改。" and cfg13.saves == 1 and r["undo"] is None, "改成一样的：不写盘", r)
+bad13 = [ce.set("daily", 10 ** 5)["msg"], ce.set("daily", True)["msg"], ce.set("daily", 1.5)["msg"], ce.set("daily", "")["msg"],
+         ce.set("enabled", "yes")["msg"], ce.set("mode", "c")["msg"], ce.set("pid", "nope")["msg"], ce.set("names", ["x"])["msg"],
+         ce.set("price", 1.0)["msg"]]
+check(bad13 == ["要在 0～9999 之间", "要填一个数", "要填整数", "要填一个数", "要选开或关", "不是能选的那几样", "找不到模型「nope」：刷新一下页面再选",
+                "这一项不能在面板里改：去插件配置里改（插件卡片上的齿轮）", "这一项不能在面板里改：去插件配置里改（插件卡片上的齿轮）"]
+      and cfg13["daily"] == 50 and cfg13.saves == 1,
+      "校验：范围、类型、整数、options、模型 id 要现有的、名单和白名单外的不改；没过的不写盘", bad13)
+r = ce.set("pid", "cheap")
+check(r["ok"] and cfg13["pid"] == "cheap" and r["old_text"] == "不选（用默认）" and r["new_text"] == "cheap", "选模型：现有的 id 能选；空 =「不选（用默认）」", r)
+r = ce.set("black.on", True)
+check(r["ok"] and cfg13["black"] == {"on": True} and r["msg"].startswith("改好了：「开启拉黑庭」关 → 开，"), "分组里的项（组.键）：改的是组里那一项", r)
+cfg_fail = SaveCfg({"enabled": True}, fail=True)
+ce_fail = fk.ConfEdit(cfg_fail, SCH, ["enabled"])
+r = ce_fail.set("enabled", False)
+check(not r["ok"] and cfg_fail["enabled"] is True and r["msg"] == "没存上（OSError）：去插件配置里改", "save_config 出错：内存里改回去、照实说", r)
+check(ce.overridden(now=2000) == [], "面板改了以后配置还是那个值：没有被盖回去")
+cfg13["daily"] = 100  # 配置弹窗先开着、后点了保存：整份旧值盖回去
+ov = ce.overridden(now=2000)
+check(ov == [{"key": "daily", "label": "每天最多几次", "want": 50, "want_text": "50", "now": 100, "now_text": "100", "at": 1000}],
+      "被配置弹窗盖回去：overridden 列出来（面板顶上挂一条，「再改一次」「知道了」）", ov)
+st13.save(force=True)
+ce2 = fk.ConfEdit(cfg13, SCH, ["daily"], store=fk.JsonStore(td13 / "state.json"))
+check([x["key"] for x in ce2.overridden(now=2000)] == ["daily"], "「面板改过的」存进插件自己的存档：重启（弹窗保存会重载插件）以后照样比得出来")
+check(ce.ack("daily") and ce.overridden(now=2000) == [] and not ce.ack("daily"), "「知道了」以后不再提示")
+cfg13["mode"] = "b"
+ce.set("mode", "a")
+cfg13["mode"] = "b"
+check(ce.overridden(now=1000 + 8 * 24 * 3600) == [], "超过 7 天的记录不再比（顺手清掉）")
+mc = fk.model_choices(MCTX, value="gone")
+check(mc == [{"id": "cheap", "model": "small-1", "image": False, "tools": True, "chat": False, "missing": False},
+             {"id": "big", "model": "big-1", "image": True, "tools": True, "chat": True, "missing": False},
+             {"id": "legacy", "model": "old-1", "image": None, "tools": None, "chat": False, "missing": False},
+             {"id": "gone", "model": "", "image": None, "tools": None, "chat": False, "missing": True}],
+      "model_choices：能看图 / 能用工具（模型能力是空的老配置 → None）、哪个是对话模型、现在找不到的那个列在最后", mc)
+check(fk.model_choices(SimpleNamespace()) == [], "拿不到模型列表：空列表，不抛异常")
+
+print("[1.3.0 「这一阵」：Holds（到点自己恢复、带撤销、重启照算）]")
+T13 = calendar.timegm((2026, 12, 1, 4, 0, 0))  # 北京时间 12:00
+BJ = fk.Clock()
+check(fk.until_text(T13 + 3600, T13, BJ) == "13:00" and fk.until_text(T13 + 20 * 3600, T13, BJ) == "明天 08:00"
+      and fk.until_text(T13 + 50 * 3600, T13, BJ) == "12-03 14:00", "until_text：今天「13:00」、明天「明天 08:00」、再往后「12-03 14:00」（按 AstrBot 时区）")
+check([fk.left_text(x) for x in (30, 60, 3900, 7200, 0)] == ["不到 1 分", "1 分", "1 小时 5 分", "2 小时", "不到 1 分"], "left_text：还剩多久")
+check(fk.next_morning(BJ, 8, T13) == T13 + 20 * 3600 and fk.next_morning(BJ, 8, T13 - 6 * 3600) == T13 - 4 * 3600,
+      "到明早 8 点：过了 8 点 → 明天 8 点；还没到 → 今天 8 点")
+ev13 = []
+hs = fk.Holds(st13, kinds={"quiet": "安静", "nolook": "先不看图"}, clock=BJ, on_change=lambda e, h: ev13.append((e, h["id"], h["where"])))
+r = hs.add("quiet", "*", hours=2, now=T13)
+check(r["ok"] and r["id"] == "quiet|*" and r["msg"] == "好了：所有群安静，到 14:00（2 小时）自己恢复。" and r["undo"] == {"op": "unhold", "id": "quiet|*"}
+      and ev13 == [("add", "quiet|*", "所有群")], "设：所有群（*）安静 2 小时，回执逐字对、带撤销、on_change 记一行", r)
+r = hs.add("nolook", "g:abcdefghijkl", hours=100, show="群#k3fa", now=T13)
+check(r["msg"] == "好了：群#k3fa 先不看图，到 12-04 12:00（72 小时）自己恢复，按最长 72 小时截了。", "时长夹到 0.5～72 小时（截了照实说）", r["msg"])
+r = hs.add("nolook", "g:abcdefghijkl", hours=0.1, show="群#k3fa", now=T13)
+check(r["msg"] == "好了：群#k3fa 先不看图，到 12:30（30 分）自己恢复，最短 30 分（换掉了原来那条）。", "太短的按最短 30 分；同一种、同一个群再设 = 换掉", r["msg"])
+r = hs.add("nolook", "p", until="morning", now=T13)
+check(r["msg"] == "好了：私聊先不看图，到明天 08:00（20 小时）自己恢复。", "到明早 8 点（按 AstrBot 时区）；p = 私聊", r["msg"])
+check([hs.add("x", "*", hours=1)["msg"], hs.add("quiet", "*", hours="两小时")["msg"], hs.add("quiet", "*")["msg"], hs.add("quiet", "*", hours=-1)["msg"]]
+      == ["不认识的操作", "时长看不懂：写小时数（比如 2）", "要选多久", "时长要大于 0"], "看不懂的：不设、一句人话")
+check(hs.active("quiet", "g:zzz", now=T13)["id"] == "quiet|*" and hs.active("quiet", "g:zzz", star=False, now=T13) is None
+      and hs.active("nolook", "g:abcdefghijkl", now=T13)["id"] == "nolook|g:abcdefghijkl" and hs.active("nolook", "g:zzz", now=T13) is None,
+      "active：群键自动同时认「*」所有群（star=False 不认）")
+check(hs.why("quiet", "g:zzz", now=T13) == "面板设了所有群安静（到 14:00）" and hs.why("nolook", "g:abcdefghijkl", now=T13) == "面板设了先不看图（到 12:30）"
+      and hs.why("nolook", "p", star=False, now=T13) == "面板设了私聊先不看图（到明天 08:00）" and hs.why("quiet", "p", star=False, now=T13) == "",
+      "why：拦截处的原因句「面板设了…（到 16:00）」")
+check(hs.text(now=T13) == "临时 3 条：群#k3fa 先不看图（到 12:30）；所有群安静（到 14:00）；私聊先不看图（到明天 08:00）",
+      "text：/x 状态 第一行用（按到点时间排）", hs.text(now=T13))
+v13 = hs.view(now=T13)
+check(v13["n"] == 3 and v13["rows"][1] == {"id": "quiet|*", "kind": "quiet", "what": "安静", "gk": "*", "show": "所有群", "where": "所有群",
+                                            "until": int(T13 + 7200), "until_text": "14:00", "left": 7200, "by": "面板", "at": int(T13),
+                                            "undo": {"op": "unhold", "id": "quiet|*"}},
+      "view：面板「这一阵」块的每一行（做了什么 · 哪里 · 到几点 · 还剩多久 · 谁设的 · 撤销）", v13["rows"])
+st13.save(force=True)
+ev2 = []
+hs2 = fk.Holds(fk.JsonStore(td13 / "state.json"), kinds={"quiet": "安静", "nolook": "先不看图"}, clock=BJ, on_change=lambda e, h: ev2.append((e, h["id"])))
+check(hs2.view(now=T13)["n"] == 3 and ev2 == [], "存进插件自己的存档：重启以后还在")
+check(hs2.view(now=T13 + 3 * 3600)["n"] == 1 and ev2 == [("expire", "quiet|*"), ("expire", "nolook|g:abcdefghijkl")],
+      "到点懒失效：读的时候顺手清掉，每条记一次「到点恢复」（重启以后照算）", ev2)
+r = hs.undo("quiet|*", now=T13)
+check(r["ok"] and r["msg"] == "撤销了：所有群安静（原来到 14:00）。" and hs.active("quiet", now=T13) is None and ev13[-1] == ("undo", "quiet|*", "所有群")
+      and hs.undo("quiet|*", now=T13)["msg"] == "那一条已经没了（到点了，或者撤过了）。", "撤销：回执逐字对；撤过的再撤照实说", r)
+check(GID not in json.dumps(st13.data.get("holds"), ensure_ascii=False), "「这一阵」的存档里只有群键 / 显示编号，没有原号")
+
+print("[1.3.0 见过的群（SeenGroups：原号只在插件自己的数据目录，面板只拿 ref + 打码名）]")
+mk13 = fk.Masker("s" * 16)
+sg = fk.SeenGroups(st13, mk13, cap=3, gap=60)
+check([sg.saw(GID, "高三二班家长群", now=T13), sg.saw(GID, "高三二班家长群", now=T13 + 5), sg.saw(GID, "改了名", now=T13 + 6),
+       sg.saw("70002", "", now=T13 + 7), sg.saw(GID, "", now=T13 + 100)] == [True, False, True, True, True],
+      "saw：新群 / 改了名 / 隔了 gap 秒 才写盘（不是每条消息都标脏）")
+for i in range(5):
+    sg.saw(f"7100{i}", "", now=T13 + 200 + i)
+check(len(sg.keys()) == 3 and sg.keys()[0] == "71004", "最多 cap 个，最近见的在前")
+sg.saw(GID, "高三二班家长群", now=T13 + 999)
+vw = sg.view()
+check(vw[0] == {"ref": mk13.ref("g", GID), "show": mk13.gid(GID), "name": "高三…"} and no_ids(json.dumps(vw, ensure_ascii=False)),
+      "view：只有 ref、群#xxxx、打码的群名（前 2 个字 + …），没有原号", vw[0])
+check(sg.view(full=True)[0]["raw_id"] == GID and sg.view(full=True)[0]["raw_name"] == "高三二班家长群", "full=True（显示完整号码开着）：另带原号、完整群名")
+check(sg.from_ref(vw[0]["ref"]) == GID and sg.from_ref("g:nopenopenope") is None and sg.from_ref("") is None, "from_ref：面板带回来的 ref → 群键")
+st13.save(force=True)
+sg2 = fk.SeenGroups(fk.JsonStore(td13 / "state.json"), fk.Masker("s" * 16), cap=3)
+check(sg2.keys()[0] == GID, "存进存档：重启以后选群下拉不是空的")
+sgk = fk.SeenGroups(None, mk13, kind="k", show=lambda g: "群#自定")
+sgk.saw("aiocqhttp:" + GID, "x")
+check(sgk.view()[0]["show"] == "群#自定" and sgk.view()[0]["ref"].startswith("k:"), "群键不是裸群号的：kind、show 能自己给（跟插件面板别处的编号对上）")
+check([fk.mask_group(x) for x in ("高三二班家长群", "鱼塘", "鱼", "", "  ")] == ["高三…", "鱼…", "鱼…", "", ""], "mask_group：群名前 2 个字 + …")
+st_l = fk.JsonStore(td13 / "lazy.json")
+sgl = fk.SeenGroups(st_l, mk13, lazy=True)
+check(sgl.saw(GID, "x", now=T13) and not st_l.dirty and st_l.data["seen_groups"][0]["id"] == GID,
+      "lazy=True：只改存档里那一份、不标脏（跟着下一次写盘一起写）")
+check(mk13.reveal(sgl.view()[0]["ref"]) in (None, GID) and sgl.from_ref(sgl.view()[0]["ref"]) == GID,
+      "view 的 ref 是 key 的写法（不登记进 Masker 的 ref 表），from_ref 照样认得")
+
+print("[1.3.0 聊天里的体检：多列 1～2 条要紧的提示（新手先做的在前），最后一行写面板在哪]")
+TIPS = [ck_item("info", "没装认 AI", why="w1", fix="装上", where="插件市场"),
+        ck_item("info", "AstrBot 管理员里没有 QQ 号", first=True, why="w2", fix="填你的 QQ 号", where="配置文件 → 访问控制 → 管理员 →「管理员 ID」"),
+        ck_item("info", "单独装看不出效果", why="w3"), OK1]
+got = fk.check_chat({"name": "鱼力max · 试试", "version": "v0.3.0", "astrbot": "4.29.4", "items": TIPS}, tips=2,
+                    panel_at=fk.panel_where("鱼力max · 试试")["text"])
+want = "\n".join([
+    "鱼力max · 试试 v0.3.0 体检（AstrBot 4.29.4）：正常",
+    "【提示】1. AstrBot 管理员里没有 QQ 号（新手先做）",
+    "  影响：w2",
+    "  改：配置文件 → 访问控制 → 管理员 →「管理员 ID」→ 填你的 QQ 号",
+    "【提示】2. 没装认 AI",
+    "  影响：w1",
+    "  改：插件市场 → 装上",
+    "另有 1 条提示、1 项正常（面板「体检明细」里看）",
+    "只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。",
+    "面板：WebUI 左侧「扩展功能」→「试试面板」（最上面点开「体检明细」）",
+])
+check(got == want, "tips=2、panel_at：要处理 / 建议后面多列 2 条提示（新手先做的在前）、「另有」不再数它们；末两行写谁去改、面板在哪", got)
+got = fk.check_chat({"name": "X", "version": "v1", "astrbot": "4.29.4", "items": [E1] + TIPS}, tips=1, panel_at="WebUI 左侧「扩展功能」→「X面板」", panel=False)
+check(got.split("\n")[4].startswith("【提示】2. AstrBot 管理员里没有 QQ 号") and got.endswith("只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。")
+      and "面板：" not in got, "提示接着要处理 / 建议往下编号；没有面板（panel=False）就不写面板在哪", got)
+check(fk.check_chat({"items": TIPS}) == fk.check_chat({"items": TIPS}, tips=0, panel_at=""), "不给 tips / panel_at：跟 1.2.0 一字不差（老插件不受影响）")
+
 # ══════════════════════════════════════ 隐私总扫 ══════════════════════════════════════
 print("[隐私：会给人看的输出里扫一遍号码]")
 texts = [lg_.summary(now=T0), big.summary(now=T0), fk.caps_text(caps), fk.Clock(FakeContext(conf={"timezone": "Mars/X"})).doctor(),
@@ -1804,6 +2230,29 @@ if root:
     copies = sorted(Path(root).glob("astrbot_plugin_fatfish_*/core/fishkit.py")) + sorted(Path(root).glob("astrbot_plugin_fatfish_*/fishkit.py"))
     hashes = {hashlib.sha256(c.read_bytes()).hexdigest() for c in copies}
     check(copies and len(hashes) == 1, f"{len(copies)} 份副本、{len(hashes)} 种内容", [str(c) for c in copies])
+    panels = sorted(Path(root).glob("astrbot_plugin_fatfish_*/views/panel/fishkit_panel.js"))
+    master = Path(root) / "_fishkit" / "panel_shell.js"
+    ph = {hashlib.sha256(c.read_bytes()).hexdigest() for c in panels + ([master] if master.is_file() else [])}
+    check(panels and len(ph) == 1, f"面板外壳 fishkit_panel.js：{len(panels)} 份副本（加主副本）、{len(ph)} 种内容", [str(c) for c in panels])
+
+# 面板外壳（1.2.0）：跟 fishkit.py 放一起的主副本 panel_shell.js，或者插件里的 views/panel/fishkit_panel.js
+shell = next((x for x in (FK_PATH.parent / "panel_shell.js", FK_PATH.parent / "views" / "panel" / "fishkit_panel.js") if x.is_file()), None)
+if shell is not None:
+    print("[面板外壳 fishkit_panel.js：静态检查]")
+    js = shell.read_text(encoding="utf-8")
+    check("window.FishPanel = FishPanel" in js and "mount: mount" in js and 'SHELL_VERSION = "' + fk.FISHKIT_VERSION + '"' in js,
+          "定义了全局 FishPanel（带 mount），外壳版本跟 FISHKIT_VERSION 一样")
+    check(not re.search(r"https?://|//cdn|\bfetch\(|XMLHttpRequest|localStorage|sessionStorage|indexedDB|document\.cookie", js),
+          "不引外网、不自己发请求（只走桥）、不用浏览器存储")
+    check("AstrBotPluginView" in js and "AstrBotPluginPage" in js and "apiGet" in js and "apiPost" in js, "只用两个版本都有的桥")
+    check(not re.search(r"(?<![\d.])\d{6,}(?![\d.])", js) and not js.startswith("\ufeff") and "\x00" not in js, "没有 6 位以上的数字、没有 BOM / NUL")
+    check(".confirm(" not in js and "alert(" not in js and "prompt(" not in js, "不用浏览器自带的弹窗（插件页没有 allow-modals）")
+    check(all(w in js for w in ("until: until", "menu: menu", "help: help", "copyLink: copyLink", "modelPicker: modelPicker", "groupPick: groupPick",
+                                "data-fp-copy", "data-fp-why", "data-fp-more", "data-fp-hold", "data-fp-conf", '"set_conf"', '"conf_ack"', '"unhold"',
+                                "conf_overridden", "临时 ", "现在没有临时设置，全按配置走。", "卡片底部的齿轮（插件配置）", "open_config=")),
+          "（1.3.0）外壳带「这一阵」块、体检的「去改」（set_conf / 复制直达地址）、被配置弹窗盖回去的提示、P.until / menu / help / copyLink / modelPicker / groupPick")
+    check(not re.search(r"window\.open\(|top\.location|target=.?_(top|blank)|location\.(href|hash)\s*=", js),
+          "（1.3.0）面板跳不出 iframe：不试 window.open / top.location / target=_top（会把 WebUI 关进沙箱框里），一律复制地址")
 
 print()
 bad = [m for ok, m in RES if not ok]

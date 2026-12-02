@@ -1028,10 +1028,11 @@ async def sec_g():
     c3 = Ctx({"admins_id": ["astrbot"]})
     p3, *_ = await plugin(c3, {"gap_sec": 1, "notify_admin": True})
     m = len(LOG)
-    check(p3._notify_admin(rec, "restart", "napcat") is None and not c3.sent and "admins_id 里没有数字 QQ" in logs_since(m),
-          "admins_id 里没有数字 QQ：不发，日志说一句（每天一次）")
+    check(p3._notify_admin(rec, "restart", "napcat") is None and not c3.sent and "「管理员 ID」里没有数字 QQ" in logs_since(m)
+          and "WebUI 左侧「配置文件」→ 访问控制 → 管理员 →「管理员 ID」" in logs_since(m) and "AstrBot 配置" not in logs_since(m),
+          "admins_id 里没有数字 QQ：不发，日志说一句（每天一次），写清去哪填（WebUI 上真有的叫法）", logs_since(m)[-300:])
     p3._notify_admin(rec, "restart", "napcat")
-    check(logs_since(m).count("admins_id 里没有数字 QQ") == 1, "那一句每天只说一次")
+    check(logs_since(m).count("「管理员 ID」里没有数字 QQ") == 1, "那一句每天只说一次")
     # 整条走一遍：开机补完那一段 → 后台发一条
     c4 = Ctx({"admins_id": ["10010"]})
     p4, plat4, *_ = await plugin(c4, {"gap_sec": 1, "notify_admin": True})
@@ -1042,6 +1043,8 @@ async def sec_g():
         await asyncio.sleep(0)
     check(len(c4.sent) == 1 and "太久以前 1 条" in c4.sent[0][1] and "很久以前私聊你" not in c4.sent[0][1],
           "开机补完：后台私聊管理员一条（不带原话）", c4.sent)
+    check(c4.sent and c4.sent[0][1].splitlines()[-1] == "不想收：插件卡片上的齿轮 →「掉线后私聊告诉管理员」（先打开「显示高级项」）→ 关掉",
+          "摘要最后一行写不想收去哪关（排查表 catchup 18：这一项在「显示高级项」里）", c4.sent[0][1][-120:] if c4.sent else c4.sent)
     p4._save(force=True)
     raw = json.loads(p4.state_file.read_text(encoding="utf-8"))
     check((raw.get("quota") or {}).get("n", {}).get("notify") == 1, "发了几条存进 state.json 的 quota", raw.get("quota"))

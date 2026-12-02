@@ -80,23 +80,33 @@
   - 掉线后私聊告诉管理员（notify_admin，默认关）：重启 / 断线满 10 分钟或有没补的 → 私聊 admins_id 里每个数字 QQ 一条打码的摘要
     （不带原话，context.send_message）；30 分钟最多 1 条、每天最多 10 条（quota），发不出去记一条打码的日志
   这一批不新增模型调用：图交给 AstrBot 照常处理，跟在线时一样。
-体检 + 演习（B8：catchup-09；规则、拼字、「哪里不对」表在 core/checkup.py，一项一个纯函数，输出三.2 的统一结构）：
+体检 + 演习（B8：catchup-09；规则、拼字、常见问题表在 core/checkup.py，一项一个纯函数，输出三.2 的统一结构；v0.3.0 起照十.1 分四级）：
   - /补回 体检（只读：不调模型、不改设置）：fk.authority 判权限 —— 群主、群管理员在本群（只看全局项和本群的），AstrBot 管理员哪里都能用
     （私聊里看全部），别人回「体检只给群主、群管理员和 AstrBot 管理员看」；同一个群 30 秒只回一次；结果缓存 60 秒（指令用 10 秒以内的）
-  - 开机（initialize、on_platform_loaded 之后）各跑一次：只把错误和警告写进日志（一条一行，同一行不写两遍）+ 一行汇总；
-    /补回 第一行写「体检：x 项错误、y 项警告（发 /补回 体检 看）」，再一行协议端自检
+  - 开机（initialize、on_platform_loaded 之后）各跑一次：只把要处理和建议写进日志（一条一行，同一行不写两遍；提示不写成警告）+ 一行汇总；
+    /补回 第一行写「体检：正常」/「体检：有 1 件事要处理、2 条建议（发 /补回 体检 看）」（fishkit.check_status_line），再一行协议端自检
   - 协议端自检：QQ 连上以后（NapCat 的 lifecycle.connect / 这次运行第一个元事件 / 第一条消息；只在挂着元事件的平台上跑，
     5 分钟里最多一次）get_version_info → get_recent_contact(count=1) → 最近一个群 / 好友各翻一条聊天记录 → 60 秒内有没有元事件 →
     「最近会话 ✓ · 群记录 ✓ · 私聊记录 ✓ · 断线识别 ✓ · 协议端 NapCat x.y」，写一行日志、存在内存里给体检 / 面板 / /补回
   - /补回 演习 [分钟]（只给 AstrBot 管理员）：照常 _convs / _history / pick，seen 传空（done 照用）；不派发、不调模型、不给别人发消息；
     回复按 reply_policy 打码（群里只列本群的）；每天 20 次、两次之间隔 1 分钟（state.json 的 quota）
-  - 面板多一个 doctor 接口（三.2 的结构 + 「哪里不对」表）；state 里多 checkup / selftest；on_plugin_loaded / on_plugin_unloaded 重算让路表
-面板（B9：catchup-16 + 统一做法四；拼法在 core/view.py 的 panel_state / doctor_view / spend_view / parse_action，页面 views/panel/index.html）：
+  - 面板多一个 doctor 接口（三.2 的结构；十.1 起带 headline、peers，要处理 / 建议的项带 faq）；state 里多 checkup / selftest；
+    on_plugin_loaded / on_plugin_unloaded 重算让路表
+面板（B9：catchup-16 + 统一做法四、十.2；拼法在 core/view.py 的 panel_state / doctor_view / spend_view / parse_action，
+页面 views/panel/index.html 用 9 个插件共用的外壳 fishkit_panel.js：状态块 + 「最近补回的」+ 折叠块，没有页签）：
   - 四个接口（只在有 astrbot.api.web 时注册）：state（GET，便宜，页面 15 秒轮询；老键 outages[].kind、hooked、failed… 一个不少）、
-    doctor（GET，体检，缓存 60 秒）、spend（GET，花费页：默认不额外调模型，补回那一轮几轮、多少 token）、
-    action（POST，op 白名单：run 手动补一次 / drill 演习 / recheck 重新体检 / reveal 显示完整号码）；返回 {status, data} / {status: error, message}
+    doctor（GET，体检，缓存 60 秒；出去之前 fk.check_attach 给每一项补上「去改」）、spend（GET，「花了多少」：默认不额外调模型，
+    补回那一轮几次、多少 token）、action（POST，op 白名单：run 手动补一次 / drill 演习 / recheck 重新体检 / reveal 显示完整号码 /
+    set_conf、conf_ack 面板就地改白名单里的配置 / hold、unhold「这一阵」先不补）；返回 {status, data} / {status: error, message}
   - 默认只给编号和名字首字；带 full=1 才在同一条里加 raw_id / raw_name / raw_where；打开那一下记一条不带号码的日志
-  - 不做：单独补 / 放弃某一条、预览（复核砍掉了，预览由演习代替）；面板不改配置，只写去哪改
+  - 不做：单独补 / 放弃某一条、预览（复核砍掉了，预览由演习代替）
+面板操控（统一做法十一，v0.3.0 第二步）：
+  - 去哪改：体检、常见问题、日志、指令回复、面板里的「去哪改」一律用 fishkit 1.3.0 的位置表（core/checkup.py where_of），不再自己抄一份
+  - 面板就地改配置（fk.ConfEdit，白名单 CONF_PANEL：体检 warn 指着的开关、带范围的数字）：save_config()，两版都不重载插件
+  - 「这一阵」（fk.Holds，存在 state.json 的 holds 一节）：接下来 N 小时先不补（所有对话）—— 这段时间里本来要补的（重启、QQ 掉线、
+    模型出错没回上的、延后的放行了）都不补，记成「没补：面板设了先不补（到 16:00）」，过后也不再补；到点自己恢复（撤销只管之后的）。
+    设 / 撤以后马上写盘（设完常常马上就要重启）。拦在派发流水线的 _prep / _launch（兄弟插件那几道闸之前），他本人又来找它时也不并进去；
+    手动补、/补回 现在先拒（说清去「这一阵」撤销）；演习照样能跑（备注一句）
 复查（11-27，三个角度：正确性 / 规矩 / 兼容）以后：
   - 来源（fk.event_origin）：自己合成的补回最先 return、不算 NapCat 的动静；「NapCat 还活着」只认 raw_message 是 OneBot dict 的；
     收到过 / 对话 / 正在等 / 没回上 / 回过他了只认真人（4.30 的定时任务、后台任务、子代理、别的插件唤醒、伪造的主动消息都不算）
@@ -151,7 +161,7 @@ from .core.track import (ANY_PID, HISTORY_WHY, MAX_TRIES, NEVER_WHY, OPEN_SETTLE
                          drain, should_boot, strip_rec)
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_catchup"
-VERSION = "0.2.1"  # 跟 metadata.yaml 的 version（v0.2.1）、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对；这里不带 v：日志、体检自己加）
+VERSION = "0.3.0"  # 跟 metadata.yaml 的 version（v0.3.0）、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对；这里不带 v：日志、体检自己加）
 TAG = "[掉线补回]"
 AIGUARD = "astrbot_plugin_fatfish_aiguard"
 ALIVE = "astrbot_plugin_fatfish_alive"
@@ -185,6 +195,15 @@ SELFTEST_RECENT = 20  # get_recent_contact(count=1) 只给了群 / 好友里的�
 CK_CMD_AGE = 10  # 「/补回 体检」用这么多秒以内的体检结果（面板刚查过的）；更老的重查（/补回 第一行、面板用 checkup.CACHE_SEC）
 DRILL_DAILY = 20  # 「/补回 演习」每天最多几次（落盘：state.json 的 quota）
 DRILL_EVERY = 60  # 两次演习之间至少隔这么久
+# 「这一阵」（统一做法十一.4）：面板设的「接下来 N 小时先不补」。只有全局一种（不按群：按群的长期不补用 AstrBot 的会话开关，
+# 群管说了算的静音本来就会让补回往后放）；fk.Holds 的群键写「all」，显示「所有对话」（私聊也算在里面，不写成「所有群」）
+HOLD_KIND = "noreplay"
+HOLD_KINDS = {HOLD_KIND: "先不补"}
+HOLD_GK, HOLD_SHOW = "all", "所有对话"
+# 面板能就地改的配置（十一.3 白名单）：体检 warn 指着的单个开关（「开启 鱼力max · 掉线补回」「没补的贴个表情」）、
+# 体检 warn 指着的带范围的数字（范围就是配置页滑块的范围）。本插件没有选模型的项、没有花钱的开关；号码名单（不补这些 QQ 号）、名字不在面板改
+CONF_PANEL = {"enabled": {}, "react_skipped": {}, "max_age_min": {}, "max_lines": {}, "gap_sec": {}, "max_convs": {},
+              "group_after_lines": {}, "media_max": {}}
 # 认「AstrBot 把报错发出来了」：fk.error_reply_reason（_llm_error_code、人格自定义报错文案、ERROR_HEADS）+ 本插件补充的开头 errs.EXTRA_HEAD
 # （以前写在这里的 ERR_HEAD 挪进了 core/errs.py：异常名后面要紧跟「:」或换行，正常回话里讲到「RateLimitError 是一种…」不算）
 
@@ -224,6 +243,9 @@ class FatfishCatchup(Star):
         self.tr = Tracker(self.store.data)
         # 花费账本：同一个存档里的 ledger 那一节（存档时用 update 并进去，不整个替换，这一节留着）
         self.ledger = fk.CostLedger(self.store, section="ledger", clock=self.clock)
+        # 「这一阵」（十一.4）：面板设的先不补，存在同一个存档的 holds 一节（到点懒失效，重启照算；Tracker 用 update 并进存档，这一节留着）
+        self.holds = fk.Holds(self.store, kinds=HOLD_KINDS, clock=self.clock, on_change=self._hold_log)
+        self._conf_ed = None  # fk.ConfEdit（面板就地改配置）：用的时候再建
         self._wtask = None  # 后台那一次写盘（save_async）：马上存之前先等它写完，免得它晚一步拿旧的盖回来
         self._remask()
         self._full_at = 0.0  # 面板上次要「显示完整号码」的时间（打开那一下记一条日志）
@@ -362,6 +384,75 @@ class FatfishCatchup(Star):
     # ───────── 配置 / 存档 / 日志 ─────────
     def _on(self):
         return self._conf()["enabled"]
+
+    # ───────── 面板操控（统一做法十一）：就地改配置、「这一阵」先不补 ─────────
+    def _confedit(self):
+        """面板就地改本插件配置（fk.ConfEdit：只认 CONF_PANEL 里的键，按 schema 校验（数字的范围 = 配置页滑块的范围），
+        save_config() 两版都不重载插件，记下面板改过的：被开着的配置弹窗盖回去时面板顶上挂一条）"""
+        if self._conf_ed is None:
+            self._conf_ed = fk.ConfEdit(self.config, checkup.SCHEMA, CONF_PANEL, store=self.store, context=self.context,
+                                        on_change=self._conf_log)
+        return self._conf_ed
+
+    def _conf_log(self, r):
+        """面板改了配置：记一行审计日志（改了哪项、原来是什么；不带号码），体检缓存作废（下次读就是新的）"""
+        self._ck_cache = None
+        self._log("info", f"面板里改了配置「{r.get('label')}」：{r.get('old_text')} → {r.get('new_text')}（save_config，不用重载插件）")
+
+    @staticmethod
+    def _to(t):
+        """「到 16:00」「到明天 08:00」（跟 fishkit 的写法一样：钟点前面空一格）"""
+        t = str(t or "")
+        return "到" + (" " if t[:1].isascii() else "") + t
+
+    def _hold_now(self, now=None):
+        """「这一阵」先不补开着没有 → fishkit Holds 那一行（until_text、left…）/ None（到点的读的时候顺手清掉、记一行日志）"""
+        try:
+            return self.holds.active(HOLD_KIND, HOLD_GK, now=now)
+        except Exception:  # noqa: BLE001  读不了当没设（只会更松，不会误拦）
+            return None
+
+    def _hold_why(self, now=None):
+        """拦下时记进「没补」的原因：「面板设了先不补（到 16:00）」；没设 → ''"""
+        try:
+            return self.holds.why(HOLD_KIND, HOLD_GK, now=now)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _hold_info(self, now=None):
+        """给体检 / 面板的：{"on", "why", "until_text", "left"}（left 写成「1 小时 5 分」）"""
+        h = self._hold_now(now)
+        if not h:
+            return {"on": False, "why": "", "until_text": "", "left": ""}
+        return {"on": True, "why": self._hold_why(now), "until_text": str(h.get("until_text") or ""),
+                "left": fk.left_text(h.get("left") or 0)}
+
+    def _hold_log(self, event, h):
+        """「这一阵」设 / 撤 / 到点恢复：记一行日志（只有「所有对话」和到几点，没有号码），体检缓存作废"""
+        till = self._to(h.get("until_text"))
+        if event == "add":
+            text = f"这一阵：面板设了先不补，{till}自己恢复（这段时间里本来要补的都不补；面板「这一阵」里能撤销）"
+        elif event == "undo":
+            text = f"这一阵：面板撤销了「先不补」（原来{till}）→ 之后该补的照常补"
+        else:
+            text = f"这一阵：面板设的「先不补」到点了（原来{till}）→ 之后该补的照常补"
+        self._ck_cache = None
+        self._log("info", text)
+
+    def _hold_skip(self, u, skipped=None):
+        """派发流水线里（_prep / _launch）：「这一阵」先不补开着 → (SKIP, 原因)，按条数记进「没补」；没设 → None。
+        这段的不补了：这几条记成「收到过」（当时处理过 —— 跟被别的插件故意拦下一样，不算补过），之后哪一路（下一次掉线翻到同一段、
+        手动补）都不再捡；「没回上」的记录由 _go 拿掉（SKIP 那一路），延后的不放回去"""
+        why = self._hold_why()
+        if not why:
+            return None
+        if skipped is not None:
+            skipped[why] = skipped.get(why, 0) + (len((u or {}).get("lines") or []) or 1)
+        now = time.time()
+        for k in flight.unit_keys(u or {}):
+            if k:
+                self.tr.heard(k, now, opened=False)
+        return flight.SKIP, why
 
     def _conf(self):
         """配置 → 干净的 dict（规则在 core/conf.py 的 parse_conf：写坏的用默认值、越界的夹住）"""
@@ -691,6 +782,8 @@ class FatfishCatchup(Star):
                 self.fl.tick_all(self._clock(), self._look)
                 self.fl.prune(self._clock())
                 self.tr.prune_holds(now)
+                if self.holds.sweep(now):  # 「这一阵」到点的清掉（每条记一行「到点了」），存档循环 3 秒内写下去
+                    self._ck_cache = None
                 if self.tr.deferred:
                     self._kick_release()  # 延后的：只在队列不空时重问一次放没放行（catchup-03）
                 self._sync_seen()  # 每个平台最后一次收到 NapCat 的东西并进存档（B5：开机那段从 min(上次心跳, 它) 开始）
@@ -916,15 +1009,16 @@ class FatfishCatchup(Star):
         if not admins:
             if self._noadmin_day != day:
                 self._noadmin_day = day
-                self._log("info", "开着「掉线后私聊告诉管理员」，可是 AstrBot 的 admins_id 里没有数字 QQ（默认是 astrbot）：不发"
-                                  "（去 AstrBot 配置里填管理员的 QQ 号）")
+                self._log("info", "开着「掉线后私聊告诉管理员」，可是 AstrBot 的「管理员 ID」里没有数字 QQ（默认是 astrbot）：不发"
+                                  f"（{checkup.ADMIN_WAY}）")
             return None
         tok = self.quota.reserve("notify", day, standalone.NOTIFY_DAILY, every=standalone.NOTIFY_EVERY)
         self.tr.dirty = True
         if tok is None:
             self._log("debug", "这次掉线不私聊管理员了：30 分钟里说过了 / 今天说够了")
             return None
-        text = view.notify_text(rec, self.mask, time.time(), self._tz(), span=span, back=t)
+        text = view.notify_text(rec, self.mask, time.time(), self._tz(), span=span, back=t,
+                                off_where=checkup.where_of("plugin:notify_admin", self._astr_version()))
         return self._spawn(self._send_notify(str(pid), admins, text, tok))
 
     @staticmethod
@@ -964,6 +1058,15 @@ class FatfishCatchup(Star):
         return sent
 
     # ───────── 平台 / NapCat ─────────
+    def _qq_down_note(self, pid):
+        """（12-02 真群测试）好几个 QQ 平台、只有一个没连上时写清是哪个（以前只写「QQ 没连上」，看着像整个都没连上）"""
+        try:
+            n = sum(1 for p in self._platforms() if self._bot(p) is not None)
+        except Exception:  # noqa: BLE001
+            n = 1
+        name = "".join("…" if c.isdigit() else c for c in str(pid)[:20])  # 平台名里有号码的打掉（隐私）
+        return f"QQ 没连上（平台「{name}」；别的平台照常）" if n > 1 else "QQ 没连上"
+
     def _platforms(self):
         out = []
         try:
@@ -1434,7 +1537,7 @@ class FatfishCatchup(Star):
         B7：太久以前 / 一次补不完而没补的，开了「没补的贴个表情」就在派发完以后贴（_react）；重启 / 断线那段补完，开了「掉线后私聊告诉管理员」
         就排一条私聊（_notify_admin，后台发，不耽误这一趟返回）"""
         if not self._on():
-            return 0, "总开关关着", None
+            return 0, "「开启 鱼力max · 掉线补回」关着：不补", None
         self._runs += 1
         try:
             reacts = []  # B7：要贴表情的（_collect 里太久以前的、_queue 里一次补不完的）
@@ -1458,7 +1561,7 @@ class FatfishCatchup(Star):
             if track is not None:
                 track["done"] = True
             n_react = 0
-            if reacts:
+            if reacts and not self._hold_why():  # 「这一阵」先不补开着：没补的也不贴表情（群里看得见的动作一样先不做）
                 try:
                     n_react = await self._react(reacts, conf)
                 except asyncio.CancelledError:
@@ -1513,7 +1616,7 @@ class FatfishCatchup(Star):
             st = plats[pid] = {"ok": False, "why": NEVER_WHY, "good": set(), "bad": {}, "skip": set()}
             self_id = await self._self_id(pid, bot)
             if not self_id:
-                notes.append(note_rec("", "", "QQ 没连上", self.mask))
+                notes.append(note_rec("", "", self._qq_down_note(pid), self.mask))
                 continue
             st["ok"] = True
             todo = ([(str(s), str(p)) for s, p in convs] if convs is not None
@@ -1932,6 +2035,9 @@ class FatfishCatchup(Star):
           - 群里那条建好以后 @ 它的那一段没了（convert_message 查 get_group_member_info 失败时 AstrBot 把 @ 段丢掉：交出去唤不醒它，
             45 秒后算「没进模型」就永久不补了）→ 现问一次 QQ 连着没有：断了 → 这一条和剩下的都延后（CONN_WHY）；连着 → 这一条延后（AT_WHY）
           - 开了会话隔离：没隔离的群 UMO 和隔离以后的「QQ号_群号」两个会话开关都问（两版的会话开关都挂在隔离以后那个名下），哪个说不行都不补"""
+        held = self._hold_skip(u, skipped)  # 「这一阵」先不补（十一.4）：最先判（不建事件、不问兄弟插件），这段的不补了
+        if held:
+            return held
         plat = self._plat_of(u.get("pid"))
         if plat is None:
             return self._build_failed(u, skipped=skipped)  # 平台正在重载：下次再试
@@ -2005,8 +2111,12 @@ class FatfishCatchup(Star):
         return ok
 
     async def _launch(self, u, p):
-        """（core/flight.py run_batch 的 launch）按顺序判：兄弟插件说不行 / 活人感免打扰 + 被 @ 也不回 → 延后；QQ 又断了 → 剩下的全部延后；
-        这个会话正在回 → 每 2 秒看一次、最多等 2 分钟，还在回 / 查不到（两条内部探测都拿不到）→ 延后。都过了才交出去"""
+        """（core/flight.py run_batch 的 launch）按顺序判：「这一阵」先不补（十一.4：只会更严，不补了）→ 兄弟插件说不行 / 活人感免打扰 +
+        被 @ 也不回 → 延后；QQ 又断了 → 剩下的全部延后；这个会话正在回 → 每 2 秒看一次、最多等 2 分钟，还在回 / 查不到（两条内部探测都拿不到）
+        → 延后。都过了才交出去（交出去之前再看一眼「这一阵」：等的这一会儿面板里刚设上的也拦得住）"""
+        held = self._hold_skip(u, getattr(p, "skipped", None))
+        if held:
+            return held
         ok, why = self._family_gate(u, p.umo0)
         if not ok:
             return flight.DEFER, why
@@ -2032,6 +2142,9 @@ class FatfishCatchup(Star):
             # 合成的那条（事件）是按原来那几行拼的：剩下的放回延后，放行时重新拼
             u.update(lines=u2["lines"], first=u2["first"], last=u2["last"])
             return flight.DEFER, flight.RECHECK_WHY
+        held = self._hold_skip(u, getattr(p, "skipped", None))  # 等「正在回」那一会儿面板里刚设了先不补
+        if held:
+            return held
         return flight.GO, self._commit(u, p)
 
     async def _has_provider(self, umo):
@@ -2673,15 +2786,16 @@ class FatfishCatchup(Star):
     # ───────── 钩子 ─────────
     @filter.event_message_type(filter.EventMessageType.ALL, priority=sys.maxsize - 3)
     async def on_message(self, event: AstrMessageEvent):
-        """每条消息：记「收到过」（+ 还没进模型的记进 open）、这个对话有人说话了、NapCat 还活着。
-        B6：最前面先认撤回通知（fk.recall_of：记进 RecallBook，对应的那一条不补了；总开关关着也记，以后开了也不补撤回的）；
-        在线时看到他发 reset / new：清掉他这个对话的没回上 / 延后。
-        复查（11-27）：按 fk.event_origin 分来源 ——
-          本插件自己合成的补回（EXTRA）最先 return：以前它先刷新了「最后一次收到 NapCat 的东西」，一批补回里每条都被上一条自己的补回刷新，
-            批次中途 NapCat 断了也认不出（catchup-01 ③ 失效），断线那段的起点、落盘的 qq_seen 也被往后挪；
-          「NapCat 还活着」（_napcat_seen、协议端自检、它的号）只认真从 NapCat 来的（raw_message 是 OneBot 的 dict：person / self / notice / request）：
-            4.30 的定时任务 / 后台任务唤醒（AgentWakeupEvent，raw_message 是提示词字符串）、别的插件伪造的消息都不算；
-          收到过 / 哪些对话有人说话 / reset 只认真人（person）：唤醒事件的「astrbot」不进 convs（不然每次补回都去翻 user_id=astrbot 的记录）"""
+        """每条消息：记下有人找过它（掉线、出错没回上的之后好补），也认撤回、/reset 和 QQ 还连没连着。"""
+        # 记「收到过」（+ 还没进模型的记进 open）、这个对话有人说话了、NapCat 还活着。
+        # B6：最前面先认撤回通知（fk.recall_of：记进 RecallBook，对应的那一条不补了；总开关关着也记，以后开了也不补撤回的）；
+        # 在线时看到他发 reset / new：清掉他这个对话的没回上 / 延后。
+        # 复查（11-27）：按 fk.event_origin 分来源 ——
+        #   本插件自己合成的补回（EXTRA）最先 return：以前它先刷新了「最后一次收到 NapCat 的东西」，一批补回里每条都被上一条自己的补回刷新，
+        #     批次中途 NapCat 断了也认不出（catchup-01 ③ 失效），断线那段的起点、落盘的 qq_seen 也被往后挪；
+        #   「NapCat 还活着」（_napcat_seen、协议端自检、它的号）只认真从 NapCat 来的（raw_message 是 OneBot 的 dict：person / self / notice / request）：
+        #     4.30 的定时任务 / 后台任务唤醒（AgentWakeupEvent，raw_message 是提示词字符串）、别的插件伪造的消息都不算；
+        #   收到过 / 哪些对话有人说话 / reset 只认真人（person）：唤醒事件的「astrbot」不进 convs（不然每次补回都去翻 user_id=astrbot 的记录）
         try:
             pid, now = event.get_platform_id(), time.time()
             rc = fk.recall_of(event)
@@ -2728,6 +2842,7 @@ class FatfishCatchup(Star):
 
     @filter.on_llm_request(priority=30)
     async def on_llm_req(self, event: AstrMessageEvent, req: ProviderRequest):
+        """补回那一轮：告诉模型这几条是它掉线时漏回的；他本人又来找它时，把他之前没回上的几条一起带上。"""
         try:
             if not self._on() or not await self._hook_ok(event):
                 return
@@ -2769,6 +2884,8 @@ class FatfishCatchup(Star):
         conf = self._conf()
         if TextPart is None:
             return
+        if self._hold_why():
+            return  # 「这一阵」先不补（十一.4）：他之前没回上的也不并进这一轮（他这一轮照常走 AstrBot）
         if str(rec.get("uid") or "") in self._skips(conf):
             return  # B7：配置里不补的号：他之前的也不并进来（他这一轮照常走 AstrBot）
         max_age = conf["max_age_min"] * 60
@@ -2951,7 +3068,8 @@ class FatfishCatchup(Star):
 
     @_hook("on_agent_begin")(priority=sys.maxsize - 5)
     async def on_agent_begin(self, event: AstrMessageEvent, run_context=None):
-        """agent 开跑：记「这个会话正在回」（自己的信号，core/caps.py session_busy 用；on_agent_done 清掉，最多算 BUSY_TTL 秒）"""
+        """记下这个会话正在回（补回要等它回完再补）。"""
+        # agent 开跑：记「这个会话正在回」（自己的信号，core/caps.py session_busy 用；on_agent_done 清掉，最多算 BUSY_TTL 秒）
         try:
             if self._on():
                 self._busy.begin(event.unified_msg_origin, self._eid(event))
@@ -2960,8 +3078,9 @@ class FatfishCatchup(Star):
 
     @filter.on_llm_response(priority=sys.maxsize - 5)
     async def on_llm_resp(self, event: AstrMessageEvent, resp: LLMResponse):
-        """4.29.4：这一轮结束时在 on_agent_done 里顺带来一次（接口报错时不来；runner 抛异常时 role=err）；
-        4.30：每次不带工具调用的回复都来、报错时不来。完成了但什么都没说的那种交给 on_agent_done 定（errs.resp_action）"""
+        """模型回完：记下这一轮回上了没有（补回那一轮另记一笔次数和 token）。"""
+        # 4.29.4：这一轮结束时在 on_agent_done 里顺带来一次（接口报错时不来；runner 抛异常时 role=err）；
+        # 4.30：每次不带工具调用的回复都来、报错时不来。完成了但什么都没说的那种交给 on_agent_done 定（errs.resp_action）
         try:
             if not self._on() or not await self._hook_ok(event):
                 return
@@ -2975,10 +3094,11 @@ class FatfishCatchup(Star):
 
     @_hook("on_agent_done")(priority=sys.maxsize - 5)
     async def on_agent_done(self, event: AstrMessageEvent, run_context=None, resp: LLMResponse = None):
-        """agent 跑完（catchup-02）：fk.agent_outcome 判这一轮怎么结束 → errs.turn_action 定怎么记账。
-        4.30（有 run_end_reason）：error → 没回上；完成了但什么都没说 → 有意不回（不记失败）；有内容 → 这个会话好了。
-        4.29.4：只在正常完成、被叫停、runner 抛异常（role=err）时来；接口报错时不来（那一路靠发送前认文字）。
-        两版：补回那一轮空回 = 有意不回；流式那一轮在这里记「回过他了」（发完那一步可能不来）"""
+        """这一轮跑完：认出模型出错没回上的，等这个会话又能回话了再补。"""
+        # agent 跑完（catchup-02）：fk.agent_outcome 判这一轮怎么结束 → errs.turn_action 定怎么记账。
+        # 4.30（有 run_end_reason）：error → 没回上；完成了但什么都没说 → 有意不回（不记失败）；有内容 → 这个会话好了。
+        # 4.29.4：只在正常完成、被叫停、runner 抛异常（role=err）时来；接口报错时不来（那一路靠发送前认文字）。
+        # 两版：补回那一轮空回 = 有意不回；流式那一轮在这里记「回过他了」（发完那一步可能不来）
         try:
             if not self._on():
                 return
@@ -3001,12 +3121,13 @@ class FatfishCatchup(Star):
 
     @filter.on_decorating_result(priority=sys.maxsize)
     async def on_decorate_first(self, event: AstrMessageEvent):
-        """框架把报错发出来了：这一轮没回上（排在活人感的兜底前面 —— 它拦下之前先看到）。
-        4.29.4 接口报错只有这一路看得到（on_llm_response / on_agent_done 都不来，结果是 GENERAL_RESULT：不限 is_llm_result）；
-        只看 asking 里的那一轮。先 fk.error_reply_reason（_llm_error_code、人格自定义报错文案、ERROR_HEADS 含「LLM response error:」），
-        再看本插件补充的开头（errs.EXTRA_HEAD）。on_agent_done 已经判成「回上了」的这一轮不再拿文字认（4.30 不靠报错文字）。
-        补回的那一轮出错（C1①）：先记下来（tr.fail → 回 failed），再替天使之心收口（core/angel.py），然后清空结果 + stop_event：
-        不发报错、不 @（普通那一轮的报错照旧发出去）"""
+        """模型报错的那一轮：记下没回上（之后补）；补回那一轮又出错时不把报错发进群。"""
+        # 框架把报错发出来了：这一轮没回上（排在活人感的「发出去前检查」前面 —— 它拦下之前先看到）。
+        # 4.29.4 接口报错只有这一路看得到（on_llm_response / on_agent_done 都不来，结果是 GENERAL_RESULT：不限 is_llm_result）；
+        # 只看 asking 里的那一轮。先 fk.error_reply_reason（_llm_error_code、人格自定义报错文案、ERROR_HEADS 含「LLM response error:」），
+        # 再看本插件补充的开头（errs.EXTRA_HEAD）。on_agent_done 已经判成「回上了」的这一轮不再拿文字认（4.30 不靠报错文字）。
+        # 补回的那一轮出错（C1①）：先记下来（tr.fail → 回 failed），再替天使之心收口（core/angel.py），然后清空结果 + stop_event：
+        # 不发报错、不 @（普通那一轮的报错照旧发出去）
         try:
             if not self._on() or not await self._hook_ok(event):
                 return
@@ -3141,8 +3262,9 @@ class FatfishCatchup(Star):
 
     @filter.on_decorating_result(priority=100)
     async def on_decorate_mid(self, event: AstrMessageEvent):
-        """补回的这一轮：这期间它已经回过他了就不发（C3：从 -1000 挪到这里 —— 输出增强（15）这类插件会先把前几段直接发出去，
-        得在它们前面判；又在活人感、天使之心、群管说了算这些 sys.maxsize 附近的发送前钩子后面）。拦之前替天使之心收口"""
+        """补回的那句发出去之前：他都撤回了、或者这期间已经回过他了，就不发。"""
+        # 补回的这一轮：这期间它已经回过他了就不发（C3：从 -1000 挪到这里 —— 输出增强（15）这类插件会先把前几段直接发出去，
+        # 得在它们前面判；又在活人感、天使之心、群管说了算这些 sys.maxsize 附近的发送前钩子后面）。拦之前替天使之心收口
         try:
             info = event.get_extra(EXTRA)
             if not info or not self._on() or not await self._hook_ok(event):
@@ -3177,13 +3299,14 @@ class FatfishCatchup(Star):
 
     @filter.on_decorating_result(priority=-1000)
     async def on_decorate_late(self, event: AstrMessageEvent):
-        """补回的这一轮（最后一个发送前钩子）：链里没有真内容（被别的插件清空了、只剩空白字）→ 不加 @、算处理过（C3）；
-        有 → 算发出去了（after_message_sent 不一定来：分段、跟工具发过的去重时），记下它回过这个对话；群里 @ 他。
-        B7（catchup-20，core/payload.py quote_target）：要引用原话的（quote_original：他那句之后已经有 5 条以上别人的消息、2 小时以内、没撤回；
-        或者 AstrBot 开着「回复时引用」：引冲它说的那一句）→ 在 @ 前面加引用。只给纯文字 / 图文加（跟 AstrBot 一样：链里已经有引用、
-        卡片这些就不动）；AstrBot 开着「回复时 @」时本来交给它 @，要引用的那几句本插件连 @ 一起加（加了引用它就不再加 @）。
-        复查（11-27）：AstrBot 在所有发送前钩子跑完以后才转语音 / 包合并转发、再判能不能加 @：这里先照它模拟一遍（_undecorable），
-        会转语音、会被包成合并转发的不加 @ / 引用（不然语音后面跟一条只有「@某人」的空消息）；出错的那一轮（BARE / 记成了没回上）不算发出去"""
+        """补回的那句发出去之前：群里 @ 他，原话早被刷上去了就引用他那一句。"""
+        # 补回的这一轮（最后一个发送前钩子）：链里没有真内容（被别的插件清空了、只剩空白字）→ 不加 @、算处理过（C3）；
+        # 有 → 算发出去了（after_message_sent 不一定来：分段、跟工具发过的去重时），记下它回过这个对话；群里 @ 他。
+        # B7（catchup-20，core/payload.py quote_target）：要引用原话的（quote_original：他那句之后已经有 5 条以上别人的消息、2 小时以内、没撤回；
+        # 或者 AstrBot 开着「回复时引用」：引冲它说的那一句）→ 在 @ 前面加引用。只给纯文字 / 图文加（跟 AstrBot 一样：链里已经有引用、
+        # 卡片这些就不动）；AstrBot 开着「回复时 @」时本来交给它 @，要引用的那几句本插件连 @ 一起加（加了引用它就不再加 @）。
+        # 复查（11-27）：AstrBot 在所有发送前钩子跑完以后才转语音 / 包合并转发、再判能不能加 @：这里先照它模拟一遍（_undecorable），
+        # 会转语音、会被包成合并转发的不加 @ / 引用（不然语音后面跟一条只有「@某人」的空消息）；出错的那一轮（BARE / 记成了没回上）不算发出去
         try:
             info = event.get_extra(EXTRA)
             if not info or not self._on() or not await self._hook_ok(event):
@@ -3239,8 +3362,9 @@ class FatfishCatchup(Star):
 
     @filter.after_message_sent(priority=-1000)
     async def after_sent(self, event: AstrMessageEvent):
-        """发出去了：这个对话它回上了。发出去的是报错（人格自定义的报错文案、「LLM response error」…）不算回过他：
-        以前只认 ERR_HEAD，认不出的会记成回过了，顺带把这个对话更早没回上的一起作废"""
+        """发出去以后：记下它回过这个人了（发出去的是报错不算）。"""
+        # 发出去了：这个对话它回上了。发出去的是报错（人格自定义的报错文案、「LLM response error」…）不算回过他：
+        # 以前只认 ERR_HEAD，认不出的会记成回过了，顺带把这个对话更早没回上的一起作废
         try:
             if not self._on() or not await self._hook_ok(event):
                 return
@@ -3262,8 +3386,9 @@ class FatfishCatchup(Star):
 
     @filter.on_platform_loaded()
     async def on_platform_loaded(self):
-        """平台刚建好：挂上 NapCat 的元事件（插件比平台先加载，initialize 那会儿还没有平台）。
-        B8：再跑一次开机体检（平台那几项这时才查得了；QQ 还没连上的 BOOT_GRACE 秒里不算问题），只把新的问题行写进日志"""
+        """QQ 平台加载好以后：开始认 NapCat 断开又连上，再做一次体检（只把要处理的写进日志）。"""
+        # 平台刚建好：挂上 NapCat 的元事件（插件比平台先加载，initialize 那会儿还没有平台）。
+        # B8：再跑一次开机体检（平台那几项这时才查得了；QQ 还没连上的 BOOT_GRACE 秒里不算问题），只把新的问题行写进日志
         try:
             self._subscribe()
         except Exception as e:
@@ -3274,6 +3399,7 @@ class FatfishCatchup(Star):
 
     @filter.on_astrbot_loaded()
     async def on_loaded(self):
+        """AstrBot 全部加载完：认一遍装了哪些同类插件，在日志里说一次一起装会怎样。"""
         try:
             self._subscribe()
         except Exception as e:
@@ -3316,10 +3442,12 @@ class FatfishCatchup(Star):
 
     @_hook("on_plugin_loaded")()
     async def on_plugin_load(self, metadata=None):
+        """别的插件装上时：下次体检重新认一遍同类插件。"""
         self._yields_changed(metadata)
 
     @_hook("on_plugin_unloaded")()
     async def on_plugin_unload(self, metadata=None):
+        """别的插件卸掉时：下次体检重新认一遍同类插件。"""
         self._yields_changed(metadata, unloaded=True)
 
     def _note_yields(self):
@@ -3334,14 +3462,21 @@ class FatfishCatchup(Star):
     # ───────── 指令 ─────────
     @filter.command("补回")
     async def cmd(self, event: AstrMessageEvent, op: str = "", arg: str = ""):
-        """/补回：最近一次掉线多久、补了哪些对话（群里只列本群的；私聊里 AstrBot 管理员看全部、普通人只看自己的；一律打码），
-        第一行是体检汇总；AstrBot 管理员 /补回 现在：手动补一次。
-        B8（catchup-09）：/补回 体检（群主、群管理员在本群，AstrBot 管理员哪里都行；只读）；/补回 演习 [分钟]（AstrBot 管理员；只读空跑）"""
+        """看最近一次掉线补了谁；「/补回 体检」看哪里没配好，AstrBot 管理员还能「/补回 现在」手动补、「/补回 演习」空跑一遍。"""
+        # /补回：最近一次掉线多久、补了哪些对话（群里只列本群的；私聊里 AstrBot 管理员看全部、普通人只看自己的；一律打码），
+        # 第一行是体检汇总；AstrBot 管理员 /补回 现在：手动补一次。
+        # B8（catchup-09）：/补回 体检（群主、群管理员在本群，AstrBot 管理员哪里都行；只读）；/补回 演习 [分钟]（AstrBot 管理员；只读空跑）
         op = str(op or "").strip()
         try:
             if op in ("现在", "马上", "立刻"):
                 if not can_run_now(event, self.context):
-                    yield event.plain_result("只有 AstrBot 管理员能手动补。")
+                    # 排查表 catchup 10：给去路（填「管理员 ID」，或者用面板的「手动补一次」按钮）
+                    yield event.plain_result(f"只有 AstrBot 管理员能手动补。要用：{checkup.ADMIN_WAY}；"
+                                             f"或者用 {checkup.PANEL_AT}里的「手动补一次」按钮。")
+                    return
+                held = self._hold_block_text()
+                if held:
+                    yield event.plain_result(held)  # 「这一阵」先不补开着：手动补也先不补（说清去哪撤销）
                     return
                 if self._running():
                     yield event.plain_result(RUNNING_TEXT)  # 不排队等（catchup-15 ⑤：以前在锁上一等就是几分钟），跟面板一样
@@ -3369,7 +3504,14 @@ class FatfishCatchup(Star):
                                                      head=head))
         except Exception as e:
             self._log("warning", f"指令出错：{e!r}")
-            yield event.plain_result("出错了，看日志。")
+            yield event.plain_result(f"出错了，看日志（{checkup.LOG_WAY}）。")
+
+    def _hold_block_text(self):
+        """「这一阵」先不补开着时，手动补（/补回 现在、面板的「手动补一次」）回的那句；没设 → ''"""
+        why = self._hold_why()
+        if not why:
+            return ""
+        return f"{why}：到点前不补，手动补也先不补。要补就先撤销（{checkup.PANEL_AT}最上面的「这一阵」）。"
 
     # ───────── B8：体检（catchup-09；规则、拼字在 core/checkup.py）─────────
     def _astr_profiles(self):
@@ -3507,7 +3649,7 @@ class FatfishCatchup(Star):
             "family": {"aiguard": fk.peer(self.context, "aiguard") is not None, "groupadmin": fk.peer(self.context, "groupadmin") is not None},
             "yields": self._yield_rows(),
             "admins": len(self._admin_ids()), "react_dead": bool(self._react_dead), "wake_words": len(self._wake_words()),
-            "provider": provider, "now": now,
+            "provider": provider, "now": now, "hold": self._hold_info(now),
         }
 
     async def checkup_report(self, live=False, max_age=checkup.CACHE_SEC, force=False):
@@ -3558,16 +3700,23 @@ class FatfishCatchup(Star):
         return None if can_run_now(event, self.context) else "global"
 
     async def _ck_head(self, event):
-        """/补回 最前面的几行：「体检：1 项错误、2 项警告（发 /补回 体检 看）」+ 协议端自检那一行（跑过的话）"""
+        """/补回 最前面的几行：「体检：正常」/「体检：有 1 件事要处理、2 条建议（发 /补回 体检 看）」→ 现在的临时设置（十一.6：
+        「临时 1 条：所有对话先不补（到 16:00）」，没有就不写）→ 协议端自检那一行（跑过的话）"""
+        lines, probes = [], []
         try:
             rep = await self.checkup_report()
+            # 复查（11-27）：看不了体检的人（私聊里的普通人、群里的普通群友）不叫他去发 /补回 体检（发了会被拒），写谁能看、面板也有
+            lines = [checkup.status_line(rep, self._ck_scope(event), can_view=self._ck_who(event)[0])]
+            probes = [f"协议端自检：{p}" for p in rep.get("probes") or []]
         except Exception as e:  # noqa: BLE001
             self._log("debug", f"体检没跑完（/补回 先不写那一行）：{e!r}")
-            return ""
-        # 复查（11-27）：看不了体检的人（私聊里的普通人、群里的普通群友）不叫他去发 /补回 体检（发了会被拒），写谁能看、面板也有
-        lines = [checkup.status_line(rep, self._ck_scope(event), can_view=self._ck_who(event)[0])]
-        lines += [f"协议端自检：{p}" for p in rep.get("probes") or []]
-        return "\n".join(lines)
+        try:
+            ht = self.holds.text()
+        except Exception:  # noqa: BLE001
+            ht = ""
+        if ht:
+            lines.append(ht)
+        return "\n".join(lines + probes)
 
     async def _cmd_checkup(self, event):
         """/补回 体检：只读（不调模型、不改设置）；同一个群（私聊：同一个人）30 秒只回一次 → 回复 / ''（这次不回）"""
@@ -3713,7 +3862,8 @@ class FatfishCatchup(Star):
         if not panel and not can_run_now(event, self.context):
             return f"{checkup.DRILL_DENY}{checkup.DRILL_WAY}。"  # 复查（11-27）：被拒时给一条去路
         if not self._on():
-            return "总开关关着：真掉线了也不补，演习不了（先打开「开启 鱼力max · 掉线补回」）。"
+            # 排查表 catchup 14：「开启」收在高级项里 —— 写清先打开「显示高级项」（fishkit 的位置表出的那一句）
+            return f"「开启 鱼力max · 掉线补回」关着：真掉线了也不补，演习不了（先打开它：{checkup.where_of('plugin:enabled')}）。"
         if self._running():
             return RUNNING_TEXT
         if not self._plat_ids():
@@ -3737,7 +3887,7 @@ class FatfishCatchup(Star):
             self.quota.refund(tok)
             self.tr.dirty = True
             self._log("warning", f"演习没跑完：{self.mask.text(repr(e), 120)}")
-            return "演习没跑完（看日志）；这次不算次数。"
+            return f"演习没跑完（看日志：{checkup.LOG_WAY}）；这次不算次数。"
         if not res["ran"]:
             self.quota.refund(tok)  # QQ 没连上，一页都没翻：不算次数
             self.tr.dirty = True
@@ -3748,6 +3898,9 @@ class FatfishCatchup(Star):
         if not view.sees_all(aud) and len(vis) < len(units):
             hide = "本群以外的不列" if aud.get("where") == "group" else "只列你自己的"
         notes = [x.get("text") for x in res["notes"] if view.note_visible(x, aud)]
+        hw = self._hold_why()
+        if hw:  # 「这一阵」先不补开着：演习照样列（规则没变），备注一句这段时间真掉线了也不补
+            notes.insert(0, f"{hw}：到点前真掉线了也不补")
         tz = self._tz() if panel else self._tz(event.unified_msg_origin)
         span = f"{hhmm(now - minutes * 60, now, tz)}–{hhmm(now, now, tz)}"
         failed = len([r for r in self.tr.failed if view.visible(r, aud)])
@@ -3779,7 +3932,7 @@ class FatfishCatchup(Star):
                 continue
             self_id = await self._self_id(pid, bot)
             if not self_id:
-                notes.append(note_rec("", "", "QQ 没连上", self.mask))
+                notes.append(note_rec("", "", self._qq_down_note(pid), self.mask))
                 continue
             ran = True
             todo = await self._convs(bot, pid, t_from, now, conf)
@@ -3850,7 +4003,7 @@ class FatfishCatchup(Star):
         t_from = max(now - self._conf()["max_age_min"] * 60, self.tr.installed)
         return await self._run("manual", t_from, now, include_failed=True)
 
-    # ───────── 面板（AstrBot WebUI → 插件 → 打开页面；B9：catchup-16 + 统一做法四，拼法都在 core/view.py）─────────
+    # ───────── 面板（WebUI 左侧「扩展功能」→「掉线补回面板」；B9：catchup-16 + 统一做法四、十一，拼法都在 core/view.py）─────────
     def _register_web(self):
         """面板接口（四.2）：只在有 astrbot.api.web 的时候注册（老版本就不开面板：体检「没有面板接口」那一项写一声）。
         state（GET，便宜，页面 15 秒轮询）、action（POST，op 白名单）、doctor（GET，体检，缓存 60 秒）、spend（GET，花费页）。
@@ -3863,7 +4016,7 @@ class FatfishCatchup(Star):
         try:
             self.context.register_web_api(f"/{PLUGIN_NAME}/state", self.web_state, ["GET"], "掉线补回：状态")
             self.context.register_web_api(f"/{PLUGIN_NAME}/action", self.web_action, ["POST"],
-                                          "掉线补回：手动补一次 / 演习 / 重新体检 / 显示完整号码")
+                                          "掉线补回：手动补一次 / 演习 / 重新体检 / 显示完整号码 / 改配置 / 这一阵")
         except Exception as e:  # noqa: BLE001
             self._log("warning", f"面板接口没注册上（面板打不开；/补回、/补回 体检 照样能看）：{e!r}")
             return
@@ -3896,28 +4049,28 @@ class FatfishCatchup(Star):
     def snapshot(self, full=False, last=None):
         """面板 state（拼法在 core/view.py panel_state）：默认只有编号、名字首字、截短打码的原话，没有原号，时间都写成字；
         full=True（面板「显示完整号码」，带 full=1 来要）才在同一条里加原号和全名（raw_id / raw_name / raw_where / raw_note）。
-        B8：checkup（最近一次体检的 {error, warn, ok, skip}，还没查过 = None）、checkup_line、selftest（协议端自检那几行）。
-        B9：顶栏（version / astrbot / on）、体检条、今天的卡片（补回几轮：账本 replay 那一行）、能力卡、演习还剩几次、在途几个；
+        checkup（最近一次体检的五级个数，还没查过 = None）、selftest（协议端自检那几行）；顶栏（version / astrbot / on）、
+        状态块第二行的数（brief：今天补了几次 —— 账本 replay 那一行、等着补的几个）、「最近补回的」、演习还剩几次、在途几个；
         last：手动补完的回执（打码）。只读内存里的东西（体检用缓存：刷新在 web_state 里）"""
         now = time.time()
         conf = self._conf()
         c = self._ck_cache
         rep = c[1] if c else None
-        items = (rep or {}).get("items") or []
         try:
             replays = (self.ledger.stats(now=now).get("by") or {}).get(LEDGER_FEATURE) or {}
         except Exception:  # noqa: BLE001
             replays = {}
         try:
-            rows = self.caps_rows()
-        except Exception:  # noqa: BLE001
-            rows = []
+            holds, over = self.holds.view(now), self._confedit().overridden(now)
+        except Exception:  # noqa: BLE001  「这一阵」、面板改过的配置读不出：照样回状态（那两块空着）
+            holds, over = None, []
+        hi = self._hold_info(now)
         return view.panel_state(
             self.tr, conf, now, self._tz(), VERSION, self._on(), self.mask,
             astrbot=self._astr_version(), napcat=dict(self._napcat_seen), hooked=bool(self._subs), full=full, running=self._running(),
-            checkup=dict(rep.get("summary") or {}) if rep else None, checkup_line=checkup.status_line(rep) if rep else "",
-            first=items[0] if items else None, probes=self._probe_lines(), caps_rows=rows, replays=replays,
+            checkup=dict(rep.get("summary") or {}) if rep else None, probes=self._probe_lines(), replays=replays,
             inflight=len(self.fl.live()), drill=self._drill_info(), last=last,
+            holds=holds, hold={"on": hi["on"], "why": hi["why"], "until_text": hi["until_text"]}, conf_overridden=over,
         )
 
     @staticmethod
@@ -3937,8 +4090,34 @@ class FatfishCatchup(Star):
         self._full_at = now
 
     def _doctor_data(self, rep):
-        """doctor 接口 / 面板「重新检查」的数据：三.2 的结构 +「哪里不对」表，时间戳写成字（core/view.py doctor_view）"""
-        return view.doctor_view(rep, checkup.faq_rows(), time.time(), self._tz())
+        """doctor 接口 / 面板「重新检查」的数据：三.2 的结构（十.1：五级、headline、peers、faq），时间戳写成字（core/view.py doctor_view）；
+        十一.2：每一项有 ref 的补上「去改」（fk.check_attach：白名单里的项面板就地画控件、别的给复制直达地址 + 点法）。
+        go 里有现在的值：每次现算，不进体检缓存。数字项现在的值超出能改的范围（体检那条「填得不对」）时，输入框先放最近的那个边界值
+        （配置页滑块的范围都在 1 万以内：JSON 里照样没有 5 位以上的数字）"""
+        out = view.doctor_view(rep, time.time(), self._tz())
+        try:
+            out = fk.check_attach(out, schema=checkup.SCHEMA, plugin=PLUGIN_NAME, name=checkup.NAME, astrbot=self._astr_version(),
+                                  conf=self._confedit())
+        except Exception as e:  # noqa: BLE001  「去改」拼不出来：体检照样给（只是没有那几个按钮）
+            self._log("debug", f"体检的「去改」没拼成：{e!r}")
+            return out
+        for x in out.get("items") or []:
+            g = x.get("go") if isinstance(x, dict) else None
+            if not isinstance(g, dict) or g.get("kind") != "conf" or g.get("type") not in ("int", "float"):
+                continue
+            try:
+                v = float(g.get("value"))
+            except (TypeError, ValueError):
+                v = float("nan")  # 写坏了（「abc」）：输入框先放下边界
+            lo, hi = g.get("min"), g.get("max")
+            if v != v or v in (float("inf"), float("-inf")):
+                v = float(lo if lo is not None else 0)
+            if lo is not None and v < lo:
+                v = float(lo)
+            if hi is not None and v > hi:
+                v = float(hi)
+            g["value"] = int(v) if g.get("type") == "int" or v == int(v) else v
+        return out
 
     async def _ck_recheck(self):
         """面板「重新检查」（名字别跟派发流水线的 _recheck 撞）：现问一次本机协议端（get_login_info），重跑全部规则（只读：不调模型、不改设置）；
@@ -3963,10 +4142,11 @@ class FatfishCatchup(Star):
             return {"status": "ok", "data": self.snapshot(full=full)}
         except Exception as e:  # noqa: BLE001
             self._log("warning", f"面板读状态出错：{self.mask.text(repr(e), 120)}")
-            return {"status": "error", "message": "读不到状态（看日志）"}
+            return {"status": "error", "message": f"读不到状态（看日志：{checkup.LOG_WAY}）"}
 
     async def web_doctor(self):
-        """面板「体检」「哪里不对」两页（四.2 的 doctor 接口）：三.2 的结构 +「哪里不对」表；缓存 60 秒，带 refresh=1（或 fresh=1）
+        """面板状态块的一句话和「体检明细」（四.2 的 doctor 接口；十.2）：三.2 的结构 + headline（一句话状态，跟 /补回 第一行同一套写法）+
+        peers（认得 / 装了的同类插件）；要处理 / 建议的项带 faq（README「常见问题」里对应那一条）。缓存 60 秒，带 refresh=1（或 fresh=1）
         跟「重新检查」一样重查。只读：不调模型、不改设置（重查时只现问本机协议端的 get_login_info）"""
         refresh = self._web_flag("refresh") or self._web_flag("fresh")
         try:
@@ -3974,11 +4154,11 @@ class FatfishCatchup(Star):
             return {"status": "ok", "data": self._doctor_data(rep)}
         except Exception as e:  # noqa: BLE001
             self._log("warning", f"面板体检没跑完：{self.mask.text(repr(e), 120)}")
-            return {"status": "error", "message": "体检没跑完，看日志"}
+            return {"status": "error", "message": f"体检没跑完（看日志：{checkup.LOG_WAY}）"}
 
     async def web_spend(self):
-        """面板「花费」页（四.5；core/view.py spend_view）：默认不额外调模型；补回那一轮（对话模型）几轮、多少 token（账本 replay 那一行，
-        今天 / 7 天 / 30 天）；演习、贴表情、私聊通知管理员今天几次（不调模型）。只读"""
+        """面板「花了多少（细账）」（十.2；core/view.py spend_view）：默认不额外调模型；补回那一轮（对话模型）今天几次、多少 token、
+        近 7 天几次（账本 replay 那一行）；演习、贴表情、私聊通知管理员今天几次（不调模型）写在表下面。只读"""
         try:
             now = time.time()
             today = self.ledger.day(now)
@@ -3989,21 +4169,25 @@ class FatfishCatchup(Star):
                 "react": (self.quota.used("react", day), standalone.REACT_DAILY, conf["react_skipped"]),
                 "notify": (self.quota.used("notify", day), standalone.NOTIFY_DAILY, conf["notify_admin"]),
             }
-            where = {k: checkup.where_plugin(k) for k in ("max_convs", "max_lines", "model_fail", "max_age_min", "react_skipped",
-                                                          "notify_admin")}
-            return {"status": "ok", "data": view.spend_view(days, today, feature=LEDGER_FEATURE, quota=quota, where=where, now=now)}
+            return {"status": "ok", "data": view.spend_view(days, today, feature=LEDGER_FEATURE, quota=quota)}
         except Exception as e:  # noqa: BLE001
             self._log("warning", f"面板读花费出错：{self.mask.text(repr(e), 120)}")
-            return {"status": "error", "message": "读不到花费（看日志）"}
+            return {"status": "error", "message": f"读不到花费（看日志：{checkup.LOG_WAY}）"}
 
     async def web_action(self):
         """面板的写操作（四.6；参数检查在 core/view.py parse_action）：op 白名单 ——
           run      手动补一次（同 /补回 现在；e2e 用的就是它）：正在收集要补的 → 回「正在补，等这一次补完」；最多等 WEB_WAIT 秒，
                    还没补完先回「还在补」，接着在后台补完；回新的 state + last（这次补了谁，打码）
-          drill    演习（只读空跑：不补、不发消息、不调模型；名额、间隔跟 /补回 演习 一起算）→ {text, drill}
+          drill    演习（只读空跑：不补、不发消息、不调模型；名额、间隔跟 /补回 演习 一起算）→ {text, drill, msg}
           recheck  重新体检（RECHECK_EVERY 秒里只真查一次）→ doctor 的数据
           reveal   显示完整号码：{refs: [...]} → {ids: {ref: 原号}}，只认这次运行发出去过的 ref（fk.panel_reveal）；记一条不带号码的日志
-        都不改配置；没有不可逆的操作（单独补 / 放弃某一条、预览：复核砍掉了，预览由演习代替）"""
+          set_conf 面板就地改配置（十一.3）：{key, value}，只认 CONF_PANEL 里的键（fk.ConfEdit 按 schema 校验、save_config，不重载插件）
+                   → 新的 state + msg（改了什么、原来是什么）+ undo（{op: set_conf, key, value: 原来的}）
+          conf_ack 「知道了」：面板改过、又被开着的配置弹窗盖回去的那一项不再提示
+          hold     「这一阵」（十一.4）：{kind: noreplay, hours | until: "morning"} 接下来 N 小时先不补（所有对话；时长夹到 0.5～72 小时）
+                   → 马上写盘（设完常常马上要重启）→ 新的 state + msg + undo（{op: unhold, id}）
+          unhold   {id}：撤销（撤销只管之后的：已经不补了的那几条不回头补）→ 马上写盘
+        没有不可逆的操作（单独补 / 放弃某一条、预览：复核砍掉了，预览由演习代替）"""
         try:
             try:
                 from astrbot.api.web import request
@@ -4027,11 +4211,19 @@ class FatfishCatchup(Star):
                 return {"status": "ok", "data": self._doctor_data(await self._ck_recheck())}
             if op == "drill":  # B8：面板「演习（不发消息、不花钱）」按钮：跟 /补回 演习 一样（名额、间隔一起算）
                 text = await self._drill(None, a.get("minutes") or "", panel=True)
-                return {"status": "ok", "data": {"text": text, "drill": self._drill_info()}}
+                # msg：面板外壳弹的那一句（第一二行：演习了多久、会补几个对话）；全文在 text 里，页面放进「手动补一次 / 演习」那一块
+                return {"status": "ok", "data": {"text": text, "drill": self._drill_info(), "msg": "；".join(text.splitlines()[:2])}}
+            if op in ("set_conf", "conf_ack"):
+                return self._web_conf(a)
+            if op in ("hold", "unhold"):
+                return await self._web_hold(a, now)
             if self._running():
                 return {"status": "error", "message": RUNNING_TEXT}
             if not self._on():
-                return {"status": "error", "message": "总开关关着：不补（要补先在本插件配置里打开「开启 鱼力max · 掉线补回」）"}
+                return {"status": "error", "message": f"「开启 鱼力max · 掉线补回」关着：不补（要补先打开它：{checkup.where_of('plugin:enabled')}）"}
+            held = self._hold_block_text()
+            if held:
+                return {"status": "error", "message": held}  # 「这一阵」先不补开着：手动补也先不补（说清去哪撤销）
             # B4 以后一次补回要等各自的结局（同一会话一个一个来）：面板最多等 WEB_WAIT 秒，还没补完就先回「还在补」，接着在后台补完
             t = self._spawn(self._manual())
             if t is None:
@@ -4039,10 +4231,55 @@ class FatfishCatchup(Star):
             try:
                 n, line, rec = await asyncio.wait_for(asyncio.shield(t), WEB_WAIT)
             except asyncio.TimeoutError:
-                line = "还在补（同一个会话一个一个来、等各自回完）：补完了看「最近几次」或者发 /补回"
+                line = "还在补（同一个会话一个一个来、等各自回完）：补完了看「最近补回的」或者发 /补回"
             return {"status": "ok", "data": self.snapshot(full=a["full"], last=line)}
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             self._log("warning", f"面板操作出错：{self.mask.text(repr(e), 120)}")
-            return {"status": "error", "message": "没做成（看日志）"}
+            return {"status": "error", "message": f"没做成（看日志：{checkup.LOG_WAY}）"}
+
+    def _web_conf(self, a):
+        """面板就地改配置（十一.3）：set_conf {key, value} / conf_ack {key}。fk.ConfEdit 只认 CONF_PANEL 里的键、按 schema 校验
+        （开关要真的开 / 关，数字要在配置页滑块的范围里），改完 save_config()（两版都不重载插件：内存里的状态、在途的补回都不动）"""
+        ce = self._confedit()
+        if a["op"] == "conf_ack":
+            ce.ack(a.get("key"))
+            self._save_now()
+            data = self.snapshot(full=a["full"])
+            data["msg"] = "好，这一项不再提示。"
+            return {"status": "ok", "data": data}
+        r = ce.set(a.get("key"), a.get("value"))
+        if not r.get("ok"):
+            return {"status": "error", "message": r.get("msg") or "没改成"}
+        self._save_now()  # 「面板改过的」那份记录（被配置弹窗盖回去时要比）一起写下去
+        data = self.snapshot(full=a["full"])
+        data["msg"] = r["msg"]
+        if r.get("undo"):
+            data["undo"] = r["undo"]
+        return {"status": "ok", "data": data}
+
+    async def _web_hold(self, a, now):
+        """「这一阵」（十一.4）：hold {kind: noreplay, hours | until: "morning"} / unhold {id}。只有全局一种（所有对话），只会更严；
+        设 / 撤以后马上写盘（_flush：后台那次写盘还没写完就先等它）—— 设完常常马上就要重启，不能等 3 秒一次的存档循环"""
+        if a["op"] == "unhold":
+            r = self.holds.undo(a.get("id"), now=now)
+            await self._flush()
+            data = self.snapshot(full=a["full"])
+            data["msg"] = str(r.get("msg") or "撤销了。") + ("之后该补的照常补（这段时间里已经不补了的那几条不回头补）。" if r.get("hold") else "")
+            return {"status": "ok", "data": data}
+        if a.get("kind") != HOLD_KIND:
+            return {"status": "error", "message": "不认识的操作"}
+        if not self._on():
+            return {"status": "error", "message": f"「开启 鱼力max · 掉线补回」关着：本来就不补（{checkup.where_of('plugin:enabled')}）"}
+        r = self.holds.add(HOLD_KIND, HOLD_GK, hours=a.get("hours"), until=a.get("until"), show=HOLD_SHOW, now=now)
+        if not r.get("ok"):
+            return {"status": "error", "message": r.get("msg") or "没设上"}
+        await self._flush()
+        data = self.snapshot(full=a["full"])
+        tail = "这段时间里本来要补的都不补（记成「没补」，过后也不再补）；手动补也先不补。"
+        if self.store.readonly:
+            tail += "存档现在只读：重启会丢这一条。"
+        data["msg"] = r["msg"] + tail
+        data["undo"] = r["undo"]
+        return {"status": "ok", "data": data}

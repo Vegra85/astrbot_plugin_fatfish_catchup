@@ -17,7 +17,9 @@ docstring 里的「4.29.4: 文件:行」「4.30: 文件:行」是逐条在两份
 
 按差距编号分节（编号见 docs：1 打码 2 运行中追加 3 流式/TTS 4 报错识别 5 账本 6 持久化 7 群身份 8 撤回
 9 人格 10 网页搜索 11 时区 12 会话开关 13 伪事件 14 send_message_to_user 15 注入 16 多账号 17 唤醒标记
-18 兄弟插件 19 便宜模型）。
+18 兄弟插件 19 便宜模型）。1.2.0 在文件末尾加了「体检分级」一节（统一做法十.1、十.6）；1.3.0 再加「面板操控、去改、去哪改」一节
+（统一做法十一：AstrBot 位置表、本插件配置在哪、体检的「去改」、面板改配置、选模型、「这一阵」、见过的群），check_chat 多两个可选参数，
+前面的函数没动。
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-FISHKIT_VERSION = "1.1.2"
+FISHKIT_VERSION = "1.3.0"
 _UNSET = object()
 
 
@@ -855,7 +857,7 @@ class JsonStore:
         """面板一句话：'' = 正常"""
         lf = str(self.loaded_from or "")
         if self.readonly:
-            return "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着），这次运行不写盘；占用解除后点「重新读取」或重启插件"
+            return "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着），这次运行不写盘；占用解除后重载插件（插件卡片底部的刷新图标）或重启 AstrBot"
         if lf.startswith("backup:"):
             return f"存档坏了，已用备份恢复（{lf[7:]}），坏的那份改名成 .broken 留着"
         if lf == "broken":
@@ -3350,3 +3352,1316 @@ async def reply_locale(context, umo=None) -> str:
         return loc if loc in ("zh-CN", "en-US") else "zh-CN"
     except Exception:  # noqa: BLE001
         return "zh-CN"
+
+
+# ════════════════════════════ 体检分级（1.2.0，统一做法十.1、十.6）════════════════════════════
+# 9 个插件的体检都用这几个函数出「一句话状态」和聊天里的那段字，不各写一份。一项体检（dict）至少有 status、title，
+# 常有 now（现在）、why（影响）、fix（怎么改）、where（去哪改）、short（可选：一句话状态里「→」后面那截）、
+# faq（可选：{"q": README「常见问题」里那一条的标题，一字不差, "a": 一两句怎么办}，只给 error / warn 配）。
+#   error 要处理（红，亮状态条）：功能不工作、会出错、会把不该发的发出去
+#   warn  建议（黄，亮）：能用，但会多花钱、会重复、会被别的盖住，而且是用户自己改出来的
+#   info  提示（灰，不亮）：AstrBot 的出厂设置引起的；没另选便宜模型（退到对话模型）；已经自动让给 AstrBot / 别的插件了；
+#         单独装时看不出效果；回退模型没配 —— 知道一下就行
+#   ok    正常
+#   skip  查不了（灰，不亮）：这个版本拿不到、没装那个插件
+# 目标：全新安装（AstrBot 出厂设置 + 插件默认配置 + 一个能看图、能用工具的对话模型）时没有 error / warn。
+CHECK_LEVELS = ("error", "warn", "info", "ok", "skip")
+CHECK_NAMES = {"error": "要处理", "warn": "建议", "info": "提示", "ok": "正常", "skip": "查不了"}
+CHECK_CHAT_MAX = 6  # 群里最多列几条（要处理在前）
+CHECK_PANEL = "面板「体检明细」"
+USD_CNY = 7.2  # 价格配置一律是美元 / 百万 token；面板写「约 ¥x」时按这个折（跟活人感的汇率默认值一样）
+
+
+def check_level(item) -> str:
+    """一项的级别（CHECK_LEVELS 之一）。1.1.x 时有的插件把「提示」写成 status=ok + tip=True：照样当 info；认不出 → skip"""
+    if not isinstance(item, dict):
+        return "skip"
+    s = str(item.get("status") or "")
+    if s == "ok" and item.get("tip"):
+        return "info"
+    return s if s in CHECK_LEVELS else "skip"
+
+
+def check_sort(items) -> list:
+    """按 要处理 → 建议 → 提示 → 正常 → 查不了 排（同一级里保持原来的顺序）；不是 dict 的丢掉"""
+    order = {k: i for i, k in enumerate(CHECK_LEVELS)}
+    return sorted([x for x in (items or []) if isinstance(x, dict)], key=lambda x: order[check_level(x)])
+
+
+def check_counts(items) -> dict:
+    """{"error", "warn", "info", "ok", "skip"} 各几项（体检结构里的 summary 就用它）"""
+    c = {k: 0 for k in CHECK_LEVELS}
+    for x in items or []:
+        if isinstance(x, dict):
+            c[check_level(x)] += 1
+    return c
+
+
+def check_fix_text(item) -> str:
+    """「改：」那一句：去哪改 → 怎么改（「AstrBot 配置 → AI →「流式输出」→ 关掉」）；只有一样就只写那一样"""
+    x = item if isinstance(item, dict) else {}
+    where, fix = str(x.get("where") or "").strip(), str(x.get("fix") or "").strip()
+    if where and fix:
+        return where + ("→ " if where.endswith(("」", "）")) else " → ") + fix
+    return where or fix
+
+
+def _check_short(item, n=30) -> str:
+    """一句话状态里「→」后面那截：有 short 用 short；没有就取 fix 的第一句（到「。；」为止），截到 n 个字"""
+    s = str(item.get("short") or "").strip()
+    if not s:
+        s = re.split(r"[。；;！!？?\n]", str(item.get("fix") or "").strip(), maxsplit=1)[0].strip()
+    return clip(s, n) if s else ""
+
+
+def _check_n(c, k) -> int:
+    try:
+        return max(0, int((c or {}).get(k) or 0))
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _check_sum(c) -> str:
+    """「有 1 件事要处理、2 条建议」/「有 2 条建议」/「正常」"""
+    e, w = _check_n(c, "error"), _check_n(c, "warn")
+    if e:
+        return f"有 {e} 件事要处理" + (f"、{w} 条建议" if w else "")
+    return f"有 {w} 条建议" if w else "正常"
+
+
+def _check_rest(c) -> str:
+    """「3 条提示、9 项正常、1 项查不了」（没有的不写；都没有 → ''）"""
+    return "、".join(x for x in (f"{c['info']} 条提示" if c.get("info") else "", f"{c['ok']} 项正常" if c.get("ok") else "",
+                                 f"{c['skip']} 项查不了" if c.get("skip") else "") if x)
+
+
+def check_headline(counts, items) -> str:
+    """一句话状态（面板最上面、/短名 第一行、体检指令第一行都用这一句）：
+    没有 error / warn →「正常」；有 error →「有 N 件事要处理：<第一件的标题> → <怎么改，短>」；
+    只有 warn →「有 N 条建议：<第一条的标题> → <怎么改，短>」。counts 给 None 就按 items 现数"""
+    items = [x for x in (items or []) if isinstance(x, dict)]
+    c = counts if isinstance(counts, dict) else check_counts(items)
+    e, w = _check_n(c, "error"), _check_n(c, "warn")
+    if not e and not w:
+        return "正常"
+    lv = "error" if e else "warn"
+    head = f"有 {e} 件事要处理" if e else f"有 {w} 条建议"
+    first = next((x for x in items if check_level(x) == lv), None)
+    if first is None:
+        return head
+    short = _check_short(first)
+    return f"{head}：{clip(first.get('title'), 40)}" + (f" → {short}" if short else "")
+
+
+def check_status_line(counts, cmd) -> str:
+    """/短名（看状态）的第一行：「体检：正常」或「体检：有 1 件事要处理、2 条建议（发 /短名 体检 看）」。
+    cmd 写「/说了算 体检」或「/说了算」都行（没写「体检」就补上）"""
+    s = _check_sum(counts if isinstance(counts, dict) else {})
+    if s == "正常":
+        return "体检：正常"
+    cmd = str(cmd or "").strip()
+    if cmd and not cmd.endswith("体检"):
+        cmd += " 体检"
+    return f"体检：{s}" + (f"（发 {cmd} 看）" if cmd else "")
+
+
+def check_chat(report, *, limit=CHECK_CHAT_MAX, name=None, version=None, astrbot=None, panel=True, tips=0, panel_at="") -> str:
+    """聊天里的体检（/短名 体检）：
+        鱼力max · 掉线补回 v0.3.0 体检（AstrBot 4.29.4）：有 1 件事要处理、2 条建议
+        【要处理】1.「流式输出」开着
+          影响：……
+          改：……
+        【建议】2. ……
+        另有 3 条提示、9 项正常（面板「体检明细」里看）
+        只读，没改任何设置。
+    只列 error / warn（要处理在前），最多 limit 条，多的写「还有 N 条，去面板「体检明细」看」；提示、正常只数个数。
+    name / version / astrbot 不给就用 report 里的；panel=False（这个 AstrBot 没有面板）时不叫人去面板看。
+    不用 emoji；5 位以上的数字一律打掉。
+    1.3.0 加的两个参数（不给就跟 1.2.0 一字不差）：
+      tips=N：要处理 / 建议后面再列最要紧的 N 条提示（标了 first=True 的「新手先做」排前面，标题后面带「（新手先做）」），
+              「另有 N 条提示」不再数它们；
+      panel_at="WebUI 左侧「扩展功能」→「X面板」"（panel_where(name)["text"]）：末行改成
+              「只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。」，再加一行「面板：…（最上面点开「体检明细」）」"""
+    r = report if isinstance(report, dict) else {}
+    items = check_sort(r.get("items"))
+    c = check_counts(items)
+    name = str(r.get("name") or "") if name is None else str(name)
+    version = str(r.get("version") or "") if version is None else str(version)
+    astrbot = str(r.get("astrbot") or "") if astrbot is None else str(astrbot)
+    head = " ".join(x for x in (name, version) if x)
+    lines = [f"{head} 体检（AstrBot {astrbot or '?'}）：{_check_sum(c)}".strip()]
+    probs = [x for x in items if check_level(x) in ("error", "warn")]
+    try:
+        limit = max(1, int(limit))
+    except (TypeError, ValueError):
+        limit = CHECK_CHAT_MAX
+    try:
+        tips = max(0, int(tips or 0))
+    except (TypeError, ValueError):
+        tips = 0
+    infos = [x for x in items if check_level(x) == "info"]
+    shown = ([x for x in infos if x.get("first")] + [x for x in infos if not x.get("first")])[:tips]
+    rows = [(x, "") for x in probs[:limit]] + [(x, "（新手先做）" if x.get("first") else "") for x in shown]
+    for i, (x, tag) in enumerate(rows, 1):
+        title = _WS.sub(" ", str(x.get("title") or "")).strip()
+        lines.append(f"【{CHECK_NAMES[check_level(x)]}】{i}." + ("" if title.startswith("「") else " ") + title + tag)
+        if x.get("why"):
+            lines.append(f"  影响：{x['why']}")
+        fx = check_fix_text(x)
+        if fx:
+            lines.append(f"  改：{fx}")
+    if len(probs) > limit:
+        lines.append(f"还有 {len(probs) - limit} 条，" + (f"去{CHECK_PANEL}看" if panel else "没列出来"))
+    rest = _check_rest(dict(c, info=max(0, c["info"] - len(shown))))
+    if rest:
+        lines.append(f"另有 {rest}" + (f"（{CHECK_PANEL}里看）" if panel else ""))
+    if panel_at:
+        lines.append("只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。")
+        if panel:
+            lines.append(f"面板：{panel_at}（最上面点开「体检明细」）")
+    else:
+        lines.append("只读，没改任何设置。")
+    return scrub_digits("\n".join(lines))
+
+
+def check_log(report, *, cmd="", why="") -> list:
+    """开机日志（只写 error / warn，info 不写成警告）→ [行]：每个问题一行「体检【要处理】标题（现在：…）：影响 改：…」，
+    最后一行汇总「体检（开机）：正常；另有 3 条提示、9 项正常；发 /短名 体检 看明细（只读，没改任何设置）」。
+    插件把前面的行按 warning 记、最后一行按 info 记"""
+    r = report if isinstance(report, dict) else {}
+    items = check_sort(r.get("items"))
+    out = []
+    for x in items:
+        lv = check_level(x)
+        if lv not in ("error", "warn"):
+            continue
+        s = f"体检【{CHECK_NAMES[lv]}】{x.get('title') or ''}"
+        if x.get("now"):
+            s += f"（现在：{x['now']}）"
+        if x.get("why"):
+            s += f"：{x['why']}"
+        fx = check_fix_text(x)
+        if fx:
+            s += f" 改：{fx}"
+        out.append(scrub_digits(_WS.sub(" ", s).strip()))
+    c = check_counts(items)
+    rest = _check_rest(c)
+    cmd = str(cmd or "").strip()
+    tail = f"体检{f'（{why}）' if why else ''}：{_check_sum(c)}" + (f"；另有 {rest}" if rest else "")
+    tail += (f"；发 {cmd} 看明细" if cmd else "") + "（只读，没改任何设置）"
+    out.append(scrub_digits(tail))
+    return out
+
+
+def money_cny(usd, rate=USD_CNY) -> str:
+    """美元 →「¥0.0012」「¥0.02」「¥1.20」「¥1.2万」（面板「约 ¥x」用；不出现 5 位以上的连续数字）；0 / 写坏 →「¥0」"""
+    try:
+        v = float(usd or 0) * float(rate if rate else USD_CNY)
+    except (TypeError, ValueError):
+        return "¥0"
+    if v != v or v <= 0:
+        return "¥0"
+    if v < 0.0001:
+        return "<¥0.0001"
+    if v < 0.01:
+        return f"¥{v:.4f}"
+    if v < 1e4:
+        return f"¥{v:.2f}"
+    return f"¥{v / 1e4:.1f}万"
+
+
+# ════════════════════════════ 面板操控、去改、去哪改（1.3.0，统一做法十一）════════════════════════════
+# Mario 12-01 定的：面板能就地改本插件白名单里的配置（选模型、体检指着的单个开关、每日上限），走 AstrBot 官方的
+# save_config()（两版都不重载插件）；别的给「复制直达地址」+ 一两步点法；群里的 /x 体检多列 1～2 条要紧的提示、最后一行写面板在哪；
+# 面板总览第一屏有「这一阵」（到点自己恢复的临时设置，带撤销）。下面这些给 9 个插件共用：
+#   astr_where / ASTR_WHERE  AstrBot 自己的设置在 WebUI 哪里（两版的点法、直达地址、页内搜什么；照两版 zh-CN 语言文件一字不差）
+#   plugin_where / panel_where / where_of / where_text   本插件配置、插件卡片、面板在哪（统一一种写法）
+#   check_go / check_attach  体检项的「去改」：白名单里的项面板画控件，别的给直达地址 + 点法（插件只给 ref，go 从 ref 推）
+#   ConfEdit                 面板改本插件配置：白名单 + 按 schema 校验 + save_config + 记「面板改过的」（被配置弹窗盖回去时提示）
+#   model_choices            选模型的下拉：现有模型 + 能看图 / 能用工具 / 是不是对话模型
+#   Holds                    「这一阵」：到点自己恢复的临时设置（建在 Expiring 上，存进插件自己的 JsonStore 一节）
+#   SeenGroups               见过的群（选群下拉用；原号只在插件自己的数据目录，面板只拿 ref + 打码名）
+#   check_chat 加了 tips / panel_where 两个参数（不给就跟 1.2.0 一模一样）
+# 核对：AstrBot 4.29.4 = tag v4.29.4；4.30 = 4.30.0-beta.2 时的主分支（dashboard/src/i18n/locales/zh-CN、router/MainRoutes.ts、
+# components/config/AiConfigPanel.vue、core/config/default.py 的 CONFIG_METADATA_3）。直达地址都是 hash 路由（两版 createWebHashHistory）。
+# 面板（沙箱 iframe，没有 allow-top-navigation / allow-popups）跳不出去：只能复制地址、粘到地址栏。
+
+ASTR_SAVE = "改完点右下角的软盘图标（保存配置）"
+PLUGIN_SAVE = "改完点「保存并关闭」（会重载插件）"
+CONF_SEARCH = "右上搜「{}」"
+_CFG = "配置文件"
+_AI = (_CFG, "AI")
+_BI = _AI + ("AstrBot 内置 AI",)
+_GEN = _AI + ("通用设置",)
+_MSG = _GEN + ("消息处理",)
+_MEDIA = _GEN + ("图像与语音",)
+_BASIC = (_CFG, "平台与消息", "基本")
+_PLAT_OTHER = (_CFG, "平台与消息", "其他配置")
+_EXT = (_CFG, "扩展功能")
+_GCTX = _EXT + ("群聊上下文感知",)
+_ACL = (_CFG, "访问控制")
+_RULES29 = ("自定义规则", "编辑规则")
+_ROW29 = "还没有这个会话的规则（全新安装一条都没有）：先点「添加规则」选它、点「确认」，会直接打开这条规则；已经有了就点它那一行的「编辑规则」"
+_MAP30 = (_CFG, "管理会话配置映射", "添加覆盖")
+_LOW = "在 AI 页下半块「通用设置」里，往下滚"
+_MORE30 = "4.30 收在这张卡片最后的「更多配置」里，先点开"
+_ROW30 = "列表里没有这个会话：先点「添加映射」→「添加会话或分组」选它，再切到「覆盖项」；改完点「保存修改」"
+
+
+def _tab(name):
+    return f"AI 页默认停在「模型」小页签：先点「{name}」（搜索只搜当前这个小页签）"
+
+
+# 一条：path = 从左侧菜单开始的点法（最后一个是项名，跟 zh-CN 语言文件一字不差）；hash = 直达地址（#/ 后面那截）；
+# land = 直达地址落到 path 的第几层（默认 1：只到那一页）；search = 页内右上搜什么（"" = 搜不到 / 那页没有搜索）；
+# pre = 显示前提 / 要先点的；text = 特殊的写法（不给就按 path 拼）；key = 两版真正的配置键（不给 = 跟 id 一样）；
+# v430 = 4.30 跟 4.29.4 不一样的那几样（None = 4.30 没有这一项）。4.29.4 没有的写 path=None
+ASTR_WHERE = {
+    # ── 配置文件 → AI ──
+    "provider_settings.enable": dict(what="AI 总开关", path=_AI + ("启用 AI",), search="",
+                                     pre="就是「AI」标题右边那个开关（悬停显示「启用 AI」），搜不到"),
+    "agent_runner.config.model.provider_id": dict(what="对话模型", path=_BI + ("模型", "对话模型"), search="对话模型",
+                                                  v430=dict(key="agent.config.model.provider_id")),
+    "agent_runner.config.model.fallback_provider_ids": dict(
+        what="回退对话模型", path=_BI + ("模型", "回退对话模型"), search="回退对话模型",
+        pre="下拉里要先有第二个模型（没有就先去左侧「模型提供商」加）", v430=dict(key="agent.config.model.fallback_provider_ids")),
+    "agent_runner.config.persona.persona_id": dict(what="默认人格", path=_BI + ("人格", "默认采用的人格"), search="默认采用的人格",
+                                                   pre=_tab("人格"), v430=dict(key="agent.config.persona.persona_id")),
+    "provider_settings.web_search": dict(what="网页搜索总开关", path=_BI + ("能力", "网页搜索", "启用网页搜索"), search="启用网页搜索",
+                                         pre=_tab("能力")),
+    "provider_settings.websearch_provider": dict(what="网页搜索提供商", path=_BI + ("能力", "网页搜索", "网页搜索提供商"), search="网页搜索",
+                                                 pre=_tab("能力") + "；要先打开「启用网页搜索」才出现"),
+    "provider_settings.proactive_capability.add_cron_tools": dict(what="主动型能力", path=_BI + ("能力", "主动型能力", "启用"),
+                                                                  search="主动型", pre=_tab("能力")),
+    "agent_runner.config.compression.overflow_strategy": dict(
+        what="上下文压缩策略", path=_BI + ("高级", "上下文管理策略", "压缩策略"), search="压缩策略", pre=_tab("高级"),
+        v430=dict(key="agent.config.compression.overflow_strategy")),
+    "agent_runner.config.compression.provider_id": dict(
+        what="压缩模型", path=_BI + ("高级", "上下文管理策略", "压缩模型"), search="压缩模型",
+        pre=_tab("高级") + "；「压缩策略」选「由 LLM 压缩上下文」才出现", v430=dict(key="agent.config.compression.provider_id")),
+    "agent_runner.config.compression.max_turns": dict(
+        what="压缩前最多保留几轮", path=_BI + ("高级", "上下文管理策略", "更多配置", "压缩前最多保留对话轮数"),
+        search="压缩前最多保留对话轮数", pre=_tab("高级") + "；在这张卡片最后的「更多配置」里",
+        v430=dict(key="agent.config.compression.max_turns")),
+    "provider_settings.default_image_caption_provider_id": dict(what="图片转述模型", path=_MEDIA + ("图片转述模型",),
+                                                                search="图片转述模型", pre=_LOW),
+    "provider_tts_settings.enable": dict(what="语音回复", path=_MEDIA + ("语音回复",), search="语音回复", pre=_LOW),
+    "provider_tts_settings.trigger_probability": dict(what="TTS 触发概率", path=_MEDIA + ("TTS 触发概率",), search="TTS 触发概率",
+                                                      pre=_LOW + "；要先打开「语音回复」"),
+    "provider_settings.display_reasoning_text": dict(what="显示思考内容", path=_MSG + ("显示思考内容",), search="显示思考内容", pre=_LOW),
+    "provider_settings.streaming_response": dict(what="流式输出", path=_MSG + ("流式输出",), search="流式输出", pre=_LOW),
+    "provider_settings.unsupported_streaming_strategy": dict(what="不支持流式回复的平台", path=_MSG + ("不支持流式回复的平台",),
+                                                             search="不支持流式回复", pre=_LOW + "；「流式输出」开着才出现"),
+    "provider_settings.identifier": dict(what="用户识别", path=_MSG + ("用户识别",), search="用户识别", pre=_LOW),
+    "provider_settings.show_tool_use_status": dict(what="输出工具调用信息", path=_MSG + ("输出工具调用信息",), search="输出工具调用信息",
+                                                   pre=_LOW),
+    "provider_settings.buffer_intermediate_messages": dict(what="合并 Agent 中间消息", path=_MSG + ("合并 Agent 中间消息",),
+                                                           search="合并 Agent 中间消息", pre=_LOW + "；「流式输出」关着才出现"),
+    "provider_settings.wake_prefix": dict(what="额外唤醒前缀", path=_MSG + ("额外唤醒前缀",), search="额外唤醒前缀",
+                                          pre=_LOW + "；跟「平台与消息」里的「唤醒词」不是一回事"),
+    "runner": dict(what="执行方式", path=_AI + ("更多操作", "更换执行方式", "内置 AI"), search="", key="agent_runner.runner_type",
+                   steps=["左侧「配置文件」→「AI」", "点「AI」标题右边的「⋯」（更多操作）→「更换执行方式」", "选「内置 AI」，勾上确认，点「使用此方式」",
+                          ASTR_SAVE],
+                   v430=dict(path=_AI + ("更多操作", "切换 Agent Runtime", "内置 AI"), key="agent.runtime",
+                             steps=["左侧「配置文件」→「AI」", "点「AI」标题右边的「⋯」（更多操作）→「切换 Agent Runtime」",
+                                    "选「内置 AI」，勾上确认，点「使用此方式」", ASTR_SAVE])),
+    # ── 配置文件 → 平台与消息 ──
+    "platform_settings.locale": dict(what="系统语言", path=None, v430=dict(path=_BASIC + ("系统语言",), search="系统语言")),
+    "platform_settings.unique_session": dict(what="隔离对话", path=_BASIC + ("隔离对话",), search="隔离对话"),
+    "wake_prefix": dict(what="唤醒词", path=_BASIC + ("唤醒词",), search="唤醒词"),
+    "platform_settings.reply_prefix": dict(what="回复前缀", path=_BASIC + ("回复时的文本前缀",), search="回复时的文本前缀",
+                                           v430=dict(path=_BASIC + ("更多配置", "回复时的文本前缀"), pre=_MORE30)),
+    "platform_settings.reply_with_mention": dict(what="回复时 @", path=_BASIC + ("回复时 @ 发送人",), search="回复时 @ 发送人"),
+    "platform_settings.reply_with_quote": dict(what="回复时引用", path=_BASIC + ("回复时引用发送人消息",), search="引用发送人消息"),
+    "platform_settings.forward_threshold": dict(what="转发消息的字数阈值", path=_BASIC + ("转发消息的字数阈值",), search="转发消息的字数阈值",
+                                                v430=dict(path=_BASIC + ("更多配置", "转发消息的字数阈值"), pre=_MORE30)),
+    "platform_settings.empty_mention_waiting": dict(what="只 @ 机器人时等下一句", path=_BASIC + ("只 @ 机器人是否触发等待",),
+                                                    search="只 @ 机器人",
+                                                    v430=dict(path=_BASIC + ("更多配置", "只 @ 机器人是否触发等待"), pre=_MORE30)),
+    "platform_settings.ignore_at_all": dict(what="忽略 @ 全体成员", path=_PLAT_OTHER + ("是否忽略 @ 全体成员事件",), search="全体成员"),
+    "platform_settings.no_permission_reply": dict(what="权限不足时回复", path=_PLAT_OTHER + ("用户权限不足时是否回复",), search="用户权限不足"),
+    "content_safety": dict(what="内容安全", path=(_CFG, "平台与消息", "内容安全"), search="", pre="「平台与消息」第三张卡片，直接点过去"),
+    # ── 配置文件 → 访问控制 ──
+    "admins_id": dict(what="管理员 ID", path=_ACL + ("管理员", "管理员 ID"), search="管理员 ID",
+                      post="点「选择用户」，搜不到的号点「添加 ID」手加（给机器人私聊发 /sid 能看到自己的 ID）"),
+    "platform_settings.enable_id_white_list": dict(what="启用白名单", path=_ACL + ("白名单", "启用白名单"), search="启用白名单"),
+    "platform_settings.id_whitelist": dict(what="白名单", path=_ACL + ("白名单", "白名单 ID 列表"), search="白名单 ID 列表"),
+    "platform_settings.id_blacklist": dict(
+        what="黑名单", path=_RULES29 + ("服务配置", "启用该消息会话来源的消息处理"), hash="/session-management", search="",
+        pre="4.29.4 没有黑名单：给那个会话加一条规则，在「服务配置」里取消勾选，再点这一块的「保存」",
+        v430=dict(path=_ACL + ("黑名单", "黑名单 ID 列表"), hash="/config", search="黑名单", pre="在「管理员」下面、「白名单」上面")),
+    # ── 配置文件 → 插件 ──
+    "plugin_set": dict(what="这份配置能用哪些插件", path=(_CFG, "插件"), search="",
+                       post="这一节的标题就叫「插件」，列表里每个插件一行，打勾 = 能用"),
+    "disabled_plugins": dict(what="禁用的插件", path=_RULES29 + ("插件配置", "禁用的插件"), hash="/session-management", search="",
+                             pre="4.29.4 按会话禁用：" + _ROW29 + "；在那条规则的「插件配置」里，改完点这一块的「保存」",
+                             v430=dict(path=(_CFG, "插件", "禁用的插件"), hash="/config", pre="禁用过插件才显示这一块")),
+    # ── 配置文件 → 扩展功能 ──
+    "platform_settings.segmented_reply.enable": dict(what="分段回复", path=_EXT + ("分段回复", "启用分段回复"), search="启用分段回复"),
+    "platform_settings.segmented_reply.interval": dict(what="分段间隔", path=_EXT + ("分段回复", "随机间隔时间"), search="随机间隔时间",
+                                                       pre="要先打开「启用分段回复」"),
+    "provider_ltm_settings.group_icl_enable": dict(what="群聊消息记录注入上下文", path=_GCTX + ("群聊消息记录注入上下文",), search="注入上下文"),
+    "provider_ltm_settings.group_message_max_cnt": dict(what="注入几条群聊记录", path=_GCTX + ("注入上下文最大消息数量",),
+                                                        search="注入上下文最大消息数量", pre="要先打开「群聊消息记录注入上下文」"),
+    "provider_ltm_settings.image_caption": dict(what="自动理解图片", path=_GCTX + ("自动理解图片",), search="自动理解图片",
+                                                pre="要先打开「群聊消息记录注入上下文」"),
+    "provider_ltm_settings.image_caption_provider_id": dict(what="群聊图片转述模型", path=_GCTX + ("群聊图片转述模型",),
+                                                            search="群聊图片转述模型", pre="要先打开「群聊消息记录注入上下文」和「自动理解图片」"),
+    "provider_ltm_settings.group_message_history_enable": dict(what="持久化群聊消息记录", path=_GCTX + ("持久化群聊消息记录",),
+                                                               search="持久化群聊消息记录"),
+    "provider_ltm_settings.active_reply.enable": dict(what="主动回复", path=_GCTX + ("主动回复",), search="主动回复"),
+    "provider_ltm_settings.active_reply.possibility_reply": dict(what="主动回复的概率", path=_GCTX + ("回复概率",), search="回复概率",
+                                                                 pre="要先打开「主动回复」"),
+    "provider_ltm_settings.active_reply.whitelist": dict(what="主动回复白名单", path=_GCTX + ("主动回复白名单",), search="主动回复白名单",
+                                                         pre="要先打开「主动回复」"),
+    "t2i": dict(what="文本转图像", path=_EXT + ("文本转图像", "文本转图像输出"), search="文本转图像输出"),
+    "t2i_word_threshold": dict(what="文本转图像字数阈值", path=_EXT + ("文本转图像", "文本转图像字数阈值"), search="文本转图像字数阈值",
+                               pre="要先打开「文本转图像输出」"),
+    # ── 系统设置（左侧栏最底下；不在「配置文件」里，那边搜不到）──
+    "timezone": dict(what="时区", path=("系统设置", "常规", "基础运行", "时区"), hash="/settings", search="",
+                     text="系统设置（左侧栏最底下）→ 常规 → 基础运行 →「时区」",
+                     steps=["左侧栏最底下「系统设置」（默认就在「常规」）", "「基础运行」里找到「时区」，填 IANA 时区名（比如 Asia/Shanghai）",
+                            "离开输入框就自动保存（这一页没有保存按钮）"]),
+    "http_proxy": dict(what="HTTP 代理", path=("系统设置", "网络", "代理与依赖源", "HTTP 代理"), hash="/settings#settings-network",
+                       land=2, search="", text="系统设置（左侧栏最底下）→ 网络 → 代理与依赖源 →「HTTP 代理」",
+                       steps=["左侧栏最底下「系统设置」→「网络」", "「代理与依赖源」里找到「HTTP 代理」",
+                              "离开输入框就自动保存，多半要重启 AstrBot 才生效"]),
+    # ── 别的页（不是配置项）──
+    "platforms": dict(what="机器人（消息平台）", path=("机器人",), hash="/platforms", search="", pre="新建点「创建机器人」"),
+    "providers": dict(what="模型提供商", path=("模型提供商",), hash="/providers", search=""),
+    "providers.decision": dict(what="判断模型（决策模型）", path=("模型提供商", "判断"), hash="/providers", search="",
+                               post="在「判断」页签左边点「新增」，加一个便宜的模型"),
+    "provider.key": dict(what="模型的 API Key", path=("模型提供商", "对话", "那家提供商", "设置", "API Key"), hash="/providers", search="",
+                         text="模型提供商 → 那一家 → 设置 →「API Key」",
+                         steps=["左侧「模型提供商」（默认在「对话」页签）", "左边点那一家，右边「设置」里改「API Key」", "改完点右上「保存配置」"]),
+    "provider.modalities": dict(what="模型能力（能不能看图、用工具）", path=("模型提供商", "对话", "那家提供商", "那个模型", "模型能力"),
+                                hash="/providers", search="", text="模型提供商 → 那一家 → 那个模型 →「模型能力」",
+                                steps=["左侧「模型提供商」（默认在「对话」页签）", "左边点那一家，再点「已配置的模型」里那个模型那一行（或行末的齿轮）",
+                                       "「模型能力」里勾上「图像」「工具使用」，点「保存」"]),
+    "provider.custom_body": dict(what="自定义请求体参数（关思考等）", path=("模型提供商", "对话", "那家提供商", "那个模型", "自定义请求体参数"),
+                                 hash="/providers", search="", text="模型提供商 → 那一家 → 那个模型 →「自定义请求体参数」",
+                                 steps=["左侧「模型提供商」（默认在「对话」页签）", "左边点那一家，再点「已配置的模型」里那个模型那一行（或行末的齿轮）",
+                                        "在「自定义请求体参数」里改，点「保存」"]),
+    "session": dict(what="按会话的设置", path=("自定义规则",), hash="/session-management", search="",
+                    post="新会话点「添加规则」；已有的点行末的铅笔（编辑规则）",
+                    v430=dict(path=(_CFG, "管理会话配置映射"), hash="/config?scope=sessions", land=2,
+                              pre="直达地址会直接弹出这个弹窗；" + _ROW30)),
+    "session.llm": dict(what="这个会话的 AI", path=_RULES29 + ("服务配置", "启用 LLM"), hash="/session-management", search="",
+                        pre=_ROW29 + "；改完点这一块的「保存」",
+                        v430=dict(path=_MAP30 + ("AI 与对话", "AI 回复"), hash="/config?scope=sessions", land=2, pre=_ROW30)),
+    "session.enable": dict(what="这个会话的消息处理", path=_RULES29 + ("服务配置", "启用该消息会话来源的消息处理"), hash="/session-management",
+                           search="", pre=_ROW29 + "；取消勾选后点这一块的「保存」",
+                           v430=dict(path=_MAP30 + ("会话", "会话启停"), hash="/config?scope=sessions", land=2, pre=_ROW30)),
+    "session.plugins": dict(what="这个会话禁用的插件", path=_RULES29 + ("插件配置", "禁用的插件"), hash="/session-management", search="",
+                            pre=_ROW29 + "；改完点「插件配置」这一块的「保存」",
+                            v430=dict(path=_MAP30 + ("插件", "禁用的插件"), hash="/config?scope=sessions", land=2, pre=_ROW30)),
+    "logs": dict(what="日志", path=("数据与日志", "日志"), hash="/data/logs", land=2, search=""),
+    "pip": dict(what="装 pip 包（tzdata、pypinyin）", path=("数据与日志", "日志", "安装 Pip 库"), hash="/data/logs", land=2, search="",
+                post="弹窗里填包名，点「安装」；装完重载插件（卡片上的刷新图标），不行再重启 AstrBot"),
+    "diagnostics": dict(what="导出诊断包", path=("数据与日志", "日志", "导出诊断包"), hash="/data/logs", land=2, search=""),
+    "stats": dict(what="统计", path=("数据与日志", "统计"), hash="/data/statistics", land=2, search=""),
+    "update": dict(what="升级 AstrBot", path=("选项", "更新 AstrBot"), hash="", search="", text="右上角「⋮ 选项」→「更新 AstrBot」",
+                   steps=["点右上角顶栏最右边的「⋮」（选项）", "菜单里点「更新 AstrBot」，再点「更新到最新版本」"]),
+    "plugins": dict(what="插件页", path=("插件",), hash="/extension", search=""),
+    "market": dict(what="插件市场", path=("插件", "插件市场"), hash="/extension/plugins/market", land=2, search=""),
+    "tools": dict(what="函数工具", path=("插件", "管理行为", "函数工具"), hash="/extension/components", land=2, search="",
+                  pre="先点「函数工具」切过去，再在「搜索函数工具」框里搜工具名"),
+    "persona": dict(what="人格设定", path=("人格设定",), hash="/persona", search=""),
+    "cron": dict(what="未来任务", path=("未来任务",), hash="/cron", search=""),
+}
+ASTR_ALIAS = {
+    "agent.config.model.provider_id": "agent_runner.config.model.provider_id",
+    "agent.config.model.fallback_provider_ids": "agent_runner.config.model.fallback_provider_ids",
+    "agent.config.persona.persona_id": "agent_runner.config.persona.persona_id",
+    "agent.config.compression.overflow_strategy": "agent_runner.config.compression.overflow_strategy",
+    "agent.config.compression.provider_id": "agent_runner.config.compression.provider_id",
+    "agent.config.compression.max_turns": "agent_runner.config.compression.max_turns",
+    "agent_runner.runner_type": "runner", "agent.runtime": "runner", "blacklist": "platform_settings.id_blacklist",
+}
+
+
+def astr_ver(ver) -> str:
+    """AstrBot 版本 → 位置表用哪一套："4.30"（4.30 及以后）/ "4.29"（4.29.x 及以前）/ ""（读不到：两版都写）"""
+    m = re.match(r"\D*(\d+)\.(\d+)", str(ver or ""))
+    if not m:
+        return ""
+    return "4.30" if (int(m.group(1)), int(m.group(2))) >= (4, 30) else "4.29"
+
+
+def _astr_one(e, which) -> dict:
+    """表里一条 → 这一版的 {path, hash, search, pre, text, land, key}；这一版没有 → None"""
+    d = {"path": e.get("path"), "hash": e.get("hash", "/config"), "search": e.get("search", ""), "pre": e.get("pre", ""),
+         "text": e.get("text", ""), "land": e.get("land", 1), "key": e.get("key", ""), "steps": e.get("steps"),
+         "post": e.get("post", "")}
+    if which == "4.30" and "v430" in e:
+        if e["v430"] is None:
+            return None
+        if "path" in e["v430"] and "text" not in e["v430"]:
+            d["text"] = ""
+        if "path" in e["v430"] and "steps" not in e["v430"]:
+            d["steps"] = None
+        if "path" in e["v430"] and "post" not in e["v430"]:
+            d["post"] = ""
+        d.update(e["v430"])
+    return d if d.get("path") else None
+
+
+def _arrow(parts) -> str:
+    """几段用「→」连起来：「配置文件 → AI → 消息处理 →「流式输出」」（「」开头的不空格，」结尾的后面不空格）"""
+    parts = [str(x) for x in parts if str(x or "")]
+    if not parts:
+        return ""
+    out = parts[0]
+    for x in parts[1:]:
+        out += ("→" if out.endswith("」") else " →") + ("" if x.startswith("「") else " ") + x
+    return out
+
+
+def _path_text(path, text="") -> str:
+    """点法 →「配置文件 → AI → 通用设置 → 消息处理 →「流式输出」」（最后一个是项名，加「」）"""
+    if text:
+        return text
+    p = [str(x) for x in path or ()]
+    if not p:
+        return ""
+    if len(p) == 1:
+        return f"左侧「{p[0]}」"
+    return _arrow(p[:-1] + [f"「{p[-1]}」"])
+
+
+def _steps(one) -> tuple:
+    """这一版的点法 → (nav, steps)：nav = 自己点到直达地址落地的那一处（复制地址就省了这一步）；
+    steps = 落地以后还要点的（一层一层点 → 显示前提 →「找到」→ 补充 → 怎么保存）。表里给了 steps 的：第一条当 nav"""
+    if one.get("steps"):
+        st = list(one["steps"])
+        return st[0], st[1:]
+    p = list(one.get("path") or ())
+    land = max(1, int(one.get("land") or 1))
+    out = []
+    nav = ""
+    if p:
+        head = "左侧栏最底下「系统设置」" if p[0] == "系统设置" else f"左侧「{p[0]}」"
+        nav = head + "".join(f"→「{x}」" for x in p[1:land])
+    mid = p[land:-1] if len(p) > land else []
+    if mid:
+        out.append("点" + "→".join(f"「{x}」" for x in mid))
+    if one.get("pre"):
+        out.append(str(one["pre"]))
+    if len(p) > land:
+        s = f"找到「{p[-1]}」"
+        if one.get("search"):
+            s += "（也可以" + CONF_SEARCH.format(one["search"]) + "）"
+        out.append(s)
+    if one.get("post"):
+        out.append(str(one["post"]))
+    if one.get("hash") == "/config" and len(p) > 2:
+        out.append(ASTR_SAVE)
+    return nav, out
+
+
+def astr_where(key, astrbot="") -> dict:
+    """AstrBot 自己的设置 / 页面在 WebUI 哪里（体检、README、日志、指令回复、面板都从这里出）→
+    {"id", "ver", "key", "what", "text", "hash", "search", "pre", "nav", "steps", "path", "missing"}：
+      ver：用的是哪一版的点法（"4.29" / "4.30"；astrbot 读不到 → ""，text 里两版都写，hash / steps 按 4.29.4）；
+      text：「配置文件 → AI → 通用设置 → 消息处理 →「流式输出」」（两版不一样又不知道是哪版 →「4.29：…；4.30：…」）；
+      hash：直达地址（#/ 后面那截，前面拼 WebUI 地址）；nav：不复制地址、自己点过去的那一步；steps：落地以后还要点的；
+      missing：这一版没有这一项。
+    key 可以写两版的键名（4.30 的 agent.config.… 认得出）、也可以写表里的地方（platforms / providers.decision / session / logs / pip …）；
+    表里没有的 → 退回「配置文件 → 右上搜键名」"""
+    k = ASTR_ALIAS.get(str(key or ""), str(key or ""))
+    e = ASTR_WHERE.get(k)
+    ver = astr_ver(astrbot)
+    if e is None:
+        return {"id": k, "ver": ver, "key": k, "what": k, "text": f"{_CFG}（{CONF_SEARCH.format(k)}）", "hash": "/config", "search": k,
+                "pre": "", "nav": f"左侧「{_CFG}」", "steps": [CONF_SEARCH.format(k), ASTR_SAVE], "path": [_CFG], "missing": False}
+    one29, one30 = _astr_one(e, "4.29"), _astr_one(e, "4.30")
+    use = (one30 if ver == "4.30" else one29) if ver else (one29 or one30)
+    t29 = _path_text(one29["path"], one29["text"]) if one29 else "没有这一项"
+    t30 = _path_text(one30["path"], one30["text"]) if one30 else "没有这一项"
+    if ver:
+        text = (t30 if ver == "4.30" else t29) if use else (f"AstrBot {ver} 没有这一项")
+    else:
+        text = t29 if t29 == t30 else f"4.29：{t29}；4.30：{t30}"
+    if use is None:
+        return {"id": k, "ver": ver, "key": "", "what": e.get("what", k), "text": text, "hash": "", "search": "", "pre": "",
+                "nav": "", "steps": [], "path": [], "missing": True}
+    nav, steps = _steps(use)
+    return {"id": k, "ver": ver, "key": use.get("key") or (k if "." in k or k in ("admins_id", "wake_prefix", "timezone", "t2i") else ""),
+            "what": e.get("what", k), "text": text, "hash": use.get("hash") or "", "search": use.get("search") or "",
+            "pre": use.get("pre") or "", "nav": nav, "steps": steps, "path": list(use.get("path") or ()), "missing": False}
+
+
+# ── 本插件的配置、插件卡片、面板在哪（统一一种写法；C2：卡片上没有「配置」两个字，齿轮在卡片底部那排图标里）──
+GEAR = "插件卡片上的齿轮"
+CARD_WHERE = {  # 本插件卡片上的几个按钮（两版 ExtensionCard.vue、zh-CN extension.json 一样）
+    "config": ("卡片底部的齿轮（插件配置）", "/extension?open_config={plugin}"),
+    "toggle": ("卡片右上的开关（关闭插件 / 打开插件）", "/extension"),
+    "reload": ("卡片底部的刷新图标（重载插件）", "/extension"),
+    "reinstall": ("卡片底部最右的「⋯」→「重新安装」", "/extension"),
+    "view": ("卡片底部的「打开视图」", "/extension"),
+    "detail": ("点卡片空白处进详情页（README、更新日志）", "/extension/plugins/{plugin}"),
+}
+
+
+def _short_name(name) -> str:
+    """「鱼力max · 群管说了算」→「群管说了算」"""
+    s = str(name or "").strip()
+    return s.split("·", 1)[1].strip() if "·" in s else s
+
+
+def card_where(what="config", *, plugin="", name="") -> dict:
+    """本插件卡片上的某个按钮 → {"text", "hash", "nav", "steps"}：「左侧「插件」→「鱼力max · X」卡片底部的齿轮（插件配置）」"""
+    label, hash_ = CARD_WHERE.get(what) or CARD_WHERE["config"]
+    disp = str(name or "").strip() or "本插件"
+    text = f"左侧「插件」→「{disp}」{label}" if disp != "本插件" else f"左侧「插件」→ 本插件{label}"
+    h = hash_.format(plugin=plugin) if plugin or "{plugin}" not in hash_ else "/extension"
+    nav = f"左侧「插件」，找到「{disp}」的卡片（多了就在「搜索插件...」里打字）"
+    if what == "config" and plugin:
+        return {"text": text, "hash": h, "nav": nav + f"，点{label}", "steps": []}
+    return {"text": text, "hash": h, "nav": nav, "steps": [f"点{label}"]}
+
+
+def panel_where(name, *, plugin="") -> dict:
+    """本插件的面板在哪 → {"text": "WebUI 左侧「扩展功能」→「X面板」", "hash": "/plugin-view/<目录名>/panel"}（给 QQ 里的回复、README 用）"""
+    short = _short_name(name)
+    title = short if short.endswith("面板") else short + "面板"
+    text = f"WebUI 左侧「扩展功能」→「{title}」"
+    return {"text": text, "hash": f"/plugin-view/{plugin}/panel" if plugin else "", "title": title, "nav": text, "steps": []}
+
+
+def _schema_node(schema, key):
+    """「组.键」/「键」→ (这一项, 它所在的那一层 items, 组节点 / None)；没有 → (None, None, None)"""
+    parts = str(key or "").split(".")
+    cur, group = schema if isinstance(schema, dict) else {}, None
+    for i, p in enumerate(parts):
+        node = cur.get(p) if isinstance(cur, dict) else None
+        if not isinstance(node, dict):
+            return None, None, None
+        if i == len(parts) - 1:
+            return node, cur, group
+        if node.get("type") != "object":
+            return None, None, None
+        group, cur = node, node.get("items") or {}
+    return None, None, None
+
+
+def _opt_label(node, value) -> str:
+    opts, labels = list(node.get("options") or []), list(node.get("labels") or [])
+    if value in opts and opts.index(value) < len(labels):
+        return str(labels[opts.index(value)])
+    return str(value)
+
+
+def _unlock(cond, items, *, in_group) -> list:
+    """condition → 要先做的（「打开「显示高级项」」「打开这一组的「显示高级项」」「打开「X」」「把「X」选成「Y」」）；
+    只看同一层（AstrBot 也只在同一层比）"""
+    out = []
+    for ck, cv in (cond or {}).items():
+        if ck == "show_section":
+            continue
+        if ck == "show_advanced":
+            out.append("打开这一组的「显示高级项」" if in_group else "打开「显示高级项」")
+            continue
+        n = (items or {}).get(ck) if isinstance(items, dict) else None
+        label = str((n or {}).get("description") or ck)
+        if cv is True:
+            out.append(f"打开「{label}」")
+        elif cv is False:
+            out.append(f"关掉「{label}」")
+        else:
+            out.append(f"把「{label}」选成「{_opt_label(n or {}, cv)}」")
+    return out
+
+
+def plugin_where(schema, key, *, plugin="", name="") -> dict:
+    """本插件的一项配置在哪（9 个插件统一一种写法；分组插件的「还要调别的」、平铺插件的「显示高级项」都写清先点哪个）→
+    {"key", "label", "text", "hash", "nav", "steps", "type", "hidden", "missing"}：
+      text：「插件卡片上的齿轮 →「规则拿不准时问一次模型（默认关）」（先打开「显示高级项」）」
+            分组：「插件卡片上的齿轮 →「还要调别的」选「拉黑庭」→「开启拉黑庭」（先打开这一组的「显示高级项」）」
+      hash：/extension?open_config=<插件目录名>（两版都会直接弹出本插件的配置弹窗）
+      hidden：invisible 的项（配置页上没有：只能手改 data/config/<插件名>_config.json —— 体检别叫人改这种）"""
+    node, items, group = _schema_node(schema, key)
+    hash_ = f"/extension?open_config={plugin}" if plugin else "/extension"
+    nav = card_where("config", plugin=plugin, name=name)["text"]
+    if node is None:
+        return {"key": str(key), "label": str(key), "text": f"{GEAR} →「{key}」", "hash": hash_, "nav": nav, "steps": [],
+                "type": "", "hidden": False, "missing": True}
+    label = str(node.get("description") or str(key).split(".")[-1])
+    bits, pre = [GEAR], []
+    if group is not None:
+        gcond = group.get("condition") or {}
+        glabel = str(group.get("description") or "")
+        if "show_section" in gcond:
+            ss = (schema or {}).get("show_section") or {}
+            bits.append(f"「还要调别的」选「{_opt_label(ss, gcond['show_section']) if ss else glabel}」")
+        elif glabel:
+            bits.append(f"「{glabel}」")
+        pre += _unlock({k: v for k, v in gcond.items() if k != "show_section"}, schema, in_group=False)
+    pre += _unlock(node.get("condition"), items, in_group=group is not None)
+    hidden = bool(node.get("invisible")) or bool(group is not None and group.get("invisible"))
+    text = _arrow(bits + [f"「{label}」"])
+    if pre:
+        merged = [pre[0]] + [b[2:] if b.startswith("打开") and a.startswith("打开") else b for a, b in zip(pre, pre[1:])]
+        text += "（先" + "、".join(merged) + "）"
+    if hidden:
+        text = f"「{label}」不在配置页显示（改过的照样生效；要改只能手改 data/config/{plugin or '<插件名>'}_config.json）"
+    steps = [f"先{p}" for p in pre[:3]]
+    steps.append(f"找到「{label}」，" + PLUGIN_SAVE)
+    if group is not None and "show_section" in (group.get("condition") or {}):
+        steps.insert(0, bits[1].replace("」选「", "」下拉里选「"))
+    return {"key": str(key), "label": label, "text": text, "hash": "" if hidden else hash_, "nav": "" if hidden else nav,
+            "steps": [] if hidden else steps, "type": str(node.get("type") or ""), "hidden": hidden, "missing": False}
+
+
+def where_of(ref, *, schema=None, plugin="", name="", astrbot="") -> dict:
+    """体检项的 ref → 去哪改（dict，至少有 text / hash / steps）：
+      plugin:键 / plugin:组.键 → plugin_where；astrbot:键或地方 → astr_where；card:config|toggle|reload|reinstall|view|detail → card_where；
+      panel: → 本插件面板；peer:<插件目录名>[/项名] → 别的插件的配置弹窗（open_config）；outside:<一句话> → WebUI 外面（NapCat、数据目录…），
+      没有地址。认不出 → {"text": "", "hash": "", "steps": []}"""
+    kind, _, rest = str(ref or "").partition(":")
+    if kind == "plugin":
+        return plugin_where(schema, rest, plugin=plugin, name=name)
+    if kind == "astrbot":
+        return astr_where(rest, astrbot)
+    if kind == "card":
+        return card_where(rest or "config", plugin=plugin, name=name)
+    if kind == "panel":
+        return panel_where(name, plugin=plugin)
+    if kind == "peer":
+        pdir, _, item_ = rest.partition("/")
+        return {"text": "那个插件的配置（它卡片底部的齿轮）" + (f" →「{item_}」" if item_ else ""),
+                "hash": f"/extension?open_config={pdir}" if pdir else "/extension",
+                "nav": "左侧「插件」→ 那个插件卡片底部的齿轮（插件配置）", "steps": [f"找到「{item_}」，" + PLUGIN_SAVE] if item_ else []}
+    if kind == "outside":
+        return {"text": f"在 WebUI 外面：{rest}" if rest else "在 WebUI 外面", "hash": "", "nav": rest, "steps": []}
+    return {"text": "", "hash": "", "nav": "", "steps": []}
+
+
+def where_text(ref, *, schema=None, plugin="", name="", astrbot="") -> str:
+    """where_of 的那一句话（体检的 where、README、日志、指令回复用）"""
+    return str(where_of(ref, schema=schema, plugin=plugin, name=name, astrbot=astrbot).get("text") or "")
+
+
+def _conf_get(config, key, default=None):
+    cur = config
+    for p in str(key).split("."):
+        try:
+            cur = cur.get(p) if callable(getattr(cur, "get", None)) else None
+        except Exception:  # noqa: BLE001
+            cur = None
+        if cur is None:
+            return default
+    return cur
+
+
+def _num_text(v) -> str:
+    """数字写给人看：1 万以下照写（9999、0.5），再大用 fmt_count（不出现 5 位以上的连续数字）"""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if abs(x) >= 1e4:
+        return fmt_count(x)
+    return str(int(x)) if x == int(x) else f"{x:g}"
+
+
+def _to(t) -> str:
+    """「到 21:00」/「到明天 08:00」"""
+    t = str(t or "")
+    return "到" + (" " if t[:1].isascii() else "") + t
+
+
+def check_go(item, *, schema=None, plugin="", name="", astrbot="", conf=None, config=None):
+    """体检项（check_* 那一套的结构）的「去改」：插件只给 ref（plugin:组.键 / astrbot:键 …），go 从 ref 推 →
+      本插件白名单里的项（conf 是 ConfEdit，或者能用 in 判断的键的集合）→ {"kind": "conf", "key", "type", "special", "label",
+        "value"（现在的值）, "options", "labels", "min", "max", "step", "where", "hash", "nav", "steps"}：面板就地画控件、调 set_conf；
+      别的 → {"kind": "link", "hash", "nav", "steps", "search", "where"}：复制直达地址（hash）+ 落地以后的点法（steps），
+        不复制、自己点过去写在 nav（hash 空 = WebUI 外面 / 没有直达地址，只有 nav 和点法）。
+    item 带 go_ref 时用它（ref 指着的项不在白名单、又想让面板改另一项时），没有 ref → None"""
+    x = item if isinstance(item, dict) else {}
+    ref = str(x.get("go_ref") or x.get("ref") or "")
+    if not ref:
+        return None
+    w = where_of(ref, schema=schema, plugin=plugin, name=name, astrbot=astrbot)
+    kind, _, key = ref.partition(":")
+    allow = conf.allowed(key) if isinstance(conf, ConfEdit) else (key in conf if conf is not None else False)
+    if kind == "plugin" and allow and not w.get("hidden") and not w.get("missing"):
+        node = _schema_node(schema, key)[0] or {}
+        lim = conf.limits(key) if isinstance(conf, ConfEdit) else {}
+        cfg = conf.config if isinstance(conf, ConfEdit) and config is None else config
+        sl = node.get("slider") if isinstance(node.get("slider"), dict) else {}
+        go = {"kind": "conf", "key": key, "type": str(node.get("type") or ""), "special": str(node.get("_special") or ""),
+              "label": w.get("label") or key, "value": _conf_get(cfg, key, node.get("default")),
+              "where": w.get("text", ""), "hash": w.get("hash", ""), "nav": w.get("nav", ""), "steps": w.get("steps", [])}
+        if node.get("options"):
+            go["options"], go["labels"] = list(node["options"]), list(node.get("labels") or node["options"])
+        for k_ in ("min", "max", "step"):
+            v = lim.get(k_, sl.get(k_))
+            if v is not None:
+                go[k_] = v
+        return go
+    return {"kind": "link", "hash": w.get("hash", ""), "nav": w.get("nav", ""), "steps": list(w.get("steps") or []),
+            "search": w.get("search", ""), "where": w.get("text", "")}
+
+
+def check_attach(report, *, schema=None, plugin="", name="", astrbot=None, conf=None, config=None, models=None) -> dict:
+    """给体检结果的每一项补上 go（已经有 go 的不动）→ 新的 dict（不改原来那份：缓存着的体检结果里没有 go，现在的值每次现读）。
+    有「选模型」的控件时带上 models（model_choices 的结果；不给就不带，面板退回只给复制地址）。astrbot 不给就用 report["astrbot"]"""
+    r = dict(report if isinstance(report, dict) else {})
+    ver = r.get("astrbot", "") if astrbot is None else astrbot
+    out, need_models = [], False
+    for x in r.get("items") or []:
+        if not isinstance(x, dict):
+            continue
+        y = dict(x)
+        if "go" not in y:
+            g = check_go(y, schema=schema, plugin=plugin, name=name or r.get("name", ""), astrbot=ver, conf=conf, config=config)
+            if g:
+                y["go"] = g
+        if (y.get("go") or {}).get("special", "").startswith("select_provider"):
+            need_models = True
+        out.append(y)
+    r["items"] = out
+    if need_models and models is not None:
+        r["models"] = list(models)
+    return r
+
+
+# ── 面板改本插件的配置（Mario 12-01：白名单里的选模型、体检指着的单个开关、每日上限）──
+# 两版 self.config.save_config() 都不重载插件（4.29.4 / 4.30 core/config/astrbot_config.py 同一份代码；只有配置弹窗「保存并关闭」
+# → config_service.save_plugin_configs → plugin_manager.reload 才重载）。弹窗读的是插件内存里那同一个对象：面板改完以后再打开弹窗，
+# 看到的是新值。唯一的坑：弹窗先开着、面板里改、再回弹窗点保存 → 整份旧值盖回去（没有版本比对）—— 所以记下面板改过什么，被盖回去时提示。
+CONF_EDIT_DAYS = 7  # 「面板改过的」记多久（过了就不再比）
+
+
+class ConfEdit:
+    """面板就地改本插件配置（只认白名单里的键）：
+        ce = fk.ConfEdit(self.config, schema, {"judge_provider_id": {}, "enabled": {}, "judge_daily_max": {"min": 0, "max": 9999}},
+                         store=self.store, context=self.context, on_change=lambda r: self._log(...))
+        r = ce.set("judge_daily_max", 50)   # → {"ok", "key", "label", "old", "new", "old_text", "new_text", "msg", "undo", "why"}
+        ce.overridden()                     # → 面板改过、现在配置里又不是那个值了（多半被开着的配置弹窗盖回去）的那几项
+    allow：键（平铺「键」/ 分组「组.键」）的列表，或者 {键: {"min", "max"}}（数字的范围；不给就用 schema 的 slider）。
+    只改 bool / int / float / string（带 options 的要在 options 里；select_provider 要是现有的模型 id 或者空）；list、号码名单、
+    AstrBot 自己的设置一律不在这改。改完 save_config()，写不成就把内存里的值改回去、回一句人话。"""
+
+    def __init__(self, config, schema, allow, *, store=None, section="panel_conf", context=None, on_change=None, clock=None):
+        self.config = config
+        self.schema = schema if isinstance(schema, dict) else {}
+        self.allow = {str(k): dict(v or {}) for k, v in allow.items()} if isinstance(allow, dict) else {str(k): {} for k in (allow or ())}
+        self.store = store
+        self.section = section
+        self.context = context
+        self.on_change = on_change
+        self.clock = clock or time.time
+
+    def allowed(self, key) -> bool:
+        k = str(key or "")
+        node = _schema_node(self.schema, k)[0]
+        return k in self.allow and isinstance(node, dict) and node.get("type") in ("bool", "int", "float", "string")
+
+    def limits(self, key) -> dict:
+        node = _schema_node(self.schema, key)[0] or {}
+        sl = node.get("slider") if isinstance(node.get("slider"), dict) else {}
+        out = {k: sl[k] for k in ("min", "max", "step") if isinstance(sl.get(k), (int, float))}
+        out.update({k: v for k, v in self.allow.get(str(key), {}).items() if k in ("min", "max", "step")})
+        return out
+
+    def label(self, key) -> str:
+        node = _schema_node(self.schema, key)[0] or {}
+        return str(node.get("description") or str(key).split(".")[-1])
+
+    def get(self, key):
+        node = _schema_node(self.schema, key)[0] or {}
+        return _conf_get(self.config, key, node.get("default"))
+
+    def text(self, key, value) -> str:
+        """值写给人看：开 / 关、下拉的中文、模型 id（空 →「不选（用默认）」）、数字"""
+        node = _schema_node(self.schema, key)[0] or {}
+        t = node.get("type")
+        if t == "bool":
+            return "开" if value is True else "关" if value is False else str(value)
+        if node.get("options"):
+            return _opt_label(node, value)
+        if str(node.get("_special") or "").startswith("select_provider"):
+            return clip(value, 40) if str(value or "").strip() else "不选（用默认）"
+        if t in ("int", "float") and isinstance(value, (int, float)) and not isinstance(value, bool):
+            return _num_text(value)
+        return clip(value, 40)
+
+    def check(self, key, value) -> tuple:
+        """→ (True, 规整好的值) / (False, 一句人话)"""
+        k = str(key or "")
+        if not self.allowed(k):
+            return False, "这一项不能在面板里改：去插件配置里改（插件卡片上的齿轮）"
+        node = _schema_node(self.schema, k)[0]
+        t, lim = node.get("type"), self.limits(k)
+        if t == "bool":
+            if not isinstance(value, bool):
+                return False, "要选开或关"
+            return True, value
+        if t in ("int", "float"):
+            if isinstance(value, bool) or value is None or (isinstance(value, str) and not value.strip()):
+                return False, "要填一个数"
+            try:
+                v = float(value)
+            except (TypeError, ValueError):
+                return False, "要填一个数"
+            if v != v or v in (float("inf"), float("-inf")):
+                return False, "要填一个数"
+            if t == "int":
+                if v != int(v):
+                    return False, "要填整数"
+                v = int(v)
+            lo, hi = lim.get("min"), lim.get("max")
+            if (lo is not None and v < lo) or (hi is not None and v > hi):
+                rng = f"{_num_text(lo) if lo is not None else '…'}～{_num_text(hi) if hi is not None else '…'}"
+                return False, f"要在 {rng} 之间"
+            return True, v
+        if not isinstance(value, str):
+            return False, "要选一项"
+        v = value.strip()
+        if node.get("options") and v not in node["options"]:
+            return False, "不是能选的那几样"
+        if str(node.get("_special") or "").startswith("select_provider") and v:
+            if self.context is not None and not provider_exists(self.context, v):
+                return False, f"找不到模型「{clip(v, 24)}」：刷新一下页面再选"
+        if len(v) > 200:
+            return False, "太长了"
+        return True, v
+
+    def _records(self) -> dict:
+        if self.store is None:
+            self._mem = getattr(self, "_mem", {})
+            return self._mem
+        d = self.store.data.get(self.section)
+        if not isinstance(d, dict):
+            d = self.store.data[self.section] = {}
+        return d
+
+    def set(self, key, value, *, now=None) -> dict:
+        """改一项 → {"ok", "key", "label", "old", "new", "old_text", "new_text", "msg", "undo", "why"}。
+        改成跟现在一样的 → ok，msg「本来就是…」，不写盘。写盘失败（save_config 抛错）→ 内存里改回去，ok=False"""
+        k = str(key or "")
+        ok, v = self.check(k, value)
+        if not ok:
+            return {"ok": False, "key": k, "why": v, "msg": v}
+        old, lab = self.get(k), self.label(k)
+        base = {"key": k, "label": lab, "old": old, "new": v, "old_text": self.text(k, old), "new_text": self.text(k, v)}
+        if old == v and type(old) is type(v):
+            nt = base["new_text"]
+            sp = " " if nt[:1].isascii() else ""
+            return dict(base, ok=True, msg=f"「{lab}」本来就是{sp}{nt}，没改。", undo=None, why="")
+        parts = k.split(".")
+        holder, had = self.config, False
+        try:
+            for p in parts[:-1]:
+                nxt = holder.get(p)
+                if not isinstance(nxt, dict):
+                    nxt = {}
+                    holder[p] = nxt
+                holder = nxt
+            had = parts[-1] in holder
+            holder[parts[-1]] = v
+            save = getattr(self.config, "save_config", None)
+            if callable(save):
+                save()
+        except Exception as e:  # noqa: BLE001  写不成：内存里改回去
+            try:
+                if had:
+                    holder[parts[-1]] = old
+                else:
+                    holder.pop(parts[-1], None)
+            except Exception:  # noqa: BLE001
+                pass
+            why = f"没存上（{type(e).__name__}）：去插件配置里改"
+            return dict(base, ok=False, msg=why, undo=None, why=why)
+        t = float(self.clock() if now is None else now)
+        self._records()[k] = {"v": v, "old": old, "at": t}
+        if self.store is not None:
+            self.store.mark()
+        msg = (f"改好了：「{lab}」{base['old_text']} → {base['new_text']}，马上生效（不用重载插件）。"
+               "另一个标签页里还开着本插件的配置弹窗的话，先关掉、别点保存（会把这里改的盖回去）。")
+        r = dict(base, ok=True, msg=msg, undo={"op": "set_conf", "key": k, "value": old}, why="")
+        if callable(self.on_change):
+            try:
+                self.on_change(r)
+            except Exception:  # noqa: BLE001
+                pass
+        return r
+
+    def overridden(self, now=None) -> list:
+        """面板改过、现在配置里又不是那个值了（多半是配置弹窗先开着、后来点了保存，把面板改的盖回去）→
+        [{"key", "label", "want", "want_text", "now", "now_text", "at"}]；超过 CONF_EDIT_DAYS 天的不再比（顺手清掉）"""
+        t = float(self.clock() if now is None else now)
+        rec, out = self._records(), []
+        for k in list(rec):
+            r = rec.get(k)
+            if not isinstance(r, dict) or t - float(r.get("at") or 0) > CONF_EDIT_DAYS * 24 * 3600 or k not in self.allow:
+                rec.pop(k, None)
+                if self.store is not None:
+                    self.store.mark()
+                continue
+            cur = self.get(k)
+            if cur != r.get("v"):
+                out.append({"key": k, "label": self.label(k), "want": r.get("v"), "want_text": self.text(k, r.get("v")),
+                            "now": cur, "now_text": self.text(k, cur), "at": int(float(r.get("at") or 0))})
+        return out
+
+    def ack(self, key) -> bool:
+        """「知道了」：不再提示这一项被盖回去 → 有没有这条记录"""
+        hit = self._records().pop(str(key or ""), None) is not None
+        if hit and self.store is not None:
+            self.store.mark()
+        return hit
+
+
+def model_choices(context, *, value="") -> list:
+    """选模型下拉的数据：AstrBot 现有的对话类模型 → [{"id", "model", "image", "tools", "chat", "missing"}]：
+      image / tools：模型能力里勾了「图像」/「工具使用」（True / False；模型能力是空的老配置 → None =「没标」，AstrBot 当它都能）；
+      chat：这是 AstrBot 默认的对话模型（往往最贵）；missing：value 给的那个 id 现在找不到（列在最后，让人看得出要重选）。
+    get_all_providers：4.29.4 core/star/context.py:487 | 4.30 :505；modalities：provider_config["modalities"]（两版
+    core/provider/modalities.py 认 "image" / "tool_use"）"""
+    try:
+        provs = list(context.get_all_providers() or [])
+    except Exception:  # noqa: BLE001
+        provs = []
+    chat = ""
+    try:
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cur = context.get_using_provider()
+        chat = str(_g(_g(cur, "meta", lambda: None)(), "id", "") or "") if cur is not None else ""
+    except Exception:  # noqa: BLE001
+        chat = ""
+    out, seen = [], set()
+    for p in provs:
+        cfg = _g(p, "provider_config", None)
+        cfg = cfg if _is_map(cfg) else {}
+        pid = str(cfg.get("id") or "")
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        mods = cfg.get("modalities", None)
+        known = isinstance(mods, list) and bool(mods)
+        try:
+            model = str(p.get_model() or "")
+        except Exception:  # noqa: BLE001
+            model = str(cfg.get("model") or "")
+        out.append({"id": pid, "model": clip(model, 40), "image": ("image" in mods) if known else None,
+                    "tools": ("tool_use" in mods) if known else None, "chat": bool(chat) and pid == chat, "missing": False})
+    v = str(value or "").strip()
+    if v and v not in seen:
+        out.append({"id": v, "model": "", "image": None, "tools": None, "chat": False, "missing": True})
+    return out
+
+
+# ── 「这一阵」：面板设的临时设置，到点自己恢复（统一做法十一.3）──
+HOLD_MIN_H, HOLD_MAX_H = 0.5, 72.0
+HOLD_SCOPE = {"*": "所有群", "p": "私聊"}
+
+
+def next_morning(clock=None, hour=8, now=None) -> float:
+    """「到明早 8 点」：按 AstrBot 的时区（clock 不给 = 北京时间），现在还没到 hour 点 → 今天的 hour 点，过了 → 明天的"""
+    ck = clock if clock is not None else Clock()
+    t = time.time() if now is None else float(now)
+    d = ck.now(t)
+    m = d.replace(hour=int(hour), minute=0, second=0, microsecond=0)
+    if m <= d:
+        m += timedelta(days=1)
+    return m.timestamp()
+
+
+def until_text(ts, now=None, clock=None) -> str:
+    """到点时间写给人看（按 AstrBot 的时区）：今天 →「21:00」；明天 →「明天 08:00」；再往后 →「12-03 08:00」"""
+    ck = clock if clock is not None else Clock()
+    t = time.time() if now is None else float(now)
+    a, b = ck.now(float(ts)), ck.now(t)
+    days = (a.date() - b.date()).days
+    if days <= 0:
+        return a.strftime("%H:%M")
+    if days == 1:
+        return "明天 " + a.strftime("%H:%M")
+    return a.strftime("%m-%d %H:%M")
+
+
+def left_text(sec) -> str:
+    """还剩多久：「1 小时 5 分」「40 分」「不到 1 分」（跟面板 P.until 同一个写法）"""
+    s = max(0, int(sec or 0))
+    if s < 60:
+        return "不到 1 分"
+    h, m = divmod(s // 60, 60)
+    if h and m:
+        return f"{h} 小时 {m} 分"
+    return f"{h} 小时" if h else f"{m} 分"
+
+
+def _ww(where, what) -> str:
+    """「所有群安静」「私聊先别记」「群#k3fa 先不看图」：编号后面空一格"""
+    w, t = str(where or ""), str(what or "")
+    return (w + " " + t) if w and w[-1:].isascii() else (w + t)
+
+
+class Holds:
+    """「这一阵」：面板设的临时设置（先不看图 N 小时、所有群安静到明早 8 点……），到点自己恢复。建在 Expiring 上，存进插件自己的 JsonStore 一节：
+        self.holds = fk.Holds(self.store, kinds={"no_look": "先不看图"}, clock=self._clock, on_change=self._hold_log)
+        h = self.holds.add("no_look", "*", hours=2, show="所有群")   # 设：{"ok", "id", "msg", "hold", "undo"}
+        self.holds.active("no_look", gkey)                          # 拦截处问：这个群（或者「所有群」*）有没有 → 那一条 / None
+        self.holds.why("no_look", gkey)                             # 拦截原因：「面板设了所有群先不看图（到 16:00）」
+        self.holds.undo(hid)                                        # 撤销
+        self.holds.view()                                           # 面板：{"rows": [...], "n"}（每行带 undo: {op: "unhold", id}）
+        self.holds.text()                                           # /x 状态 第一行：「临时 1 条：所有群先不看图（到 16:00）」
+    群键（gk）由插件定：「*」= 所有群，「p」= 私聊，单个群用插件自己的存档键（masker.key，存档里不放原号）；aiguard 那种「人 + 群」
+    写成「u:…@g:…」。active / why 默认顺带认「*」（star=False 不认）。同一种、同一个群键只有一条，再设 = 换掉（到点时间按新的）。
+    时长夹到 min_h～max_h 小时（默认 0.5～72）；until="morning" = 到明早 8 点（按 AstrBot 时区，也夹在范围里）。
+    到点懒失效：读的时候（active / view / text / why / sweep）顺手清掉，重启照算（存的是绝对时间）。
+    on_change(event, hold)：event = "add" / "undo" / "expire"，插件拿去记一行打码的日志（hold 里只有 ref / 显示用的编号，没有原号）"""
+
+    def __init__(self, store=None, *, section="holds", kinds=None, clock=None, on_change=None, min_h=HOLD_MIN_H, max_h=HOLD_MAX_H):
+        self.store = store
+        self.section = section
+        self.kinds = dict(kinds or {})
+        self.clock = clock
+        self.on_change = on_change
+        self.min_h, self.max_h = float(min_h), float(max_h)
+        data = store.data.get(section) if store is not None and isinstance(getattr(store, "data", None), dict) else None
+        self.exp = Expiring(data if isinstance(data, dict) else {}, now=0)
+
+    @staticmethod
+    def hid(kind, gk="*") -> str:
+        return f"{kind}|{gk or '*'}"
+
+    def _save(self) -> None:
+        if self.store is not None:
+            self.store.data[self.section] = self.exp.dump()
+            self.store.mark()
+
+    def _emit(self, event, h) -> None:
+        if callable(self.on_change):
+            try:
+                self.on_change(event, dict(h))
+            except Exception:  # noqa: BLE001  记日志出错不能影响设 / 撤
+                pass
+
+    def span(self, hours=None, until=None, now=None, *, min_h=None, max_h=None) -> tuple:
+        """要设多久 → (秒, '' / 「按最长 72 小时截了」这种说明, 看不懂时的那句话 / '')"""
+        t = time.time() if now is None else float(now)
+        lo = float(self.min_h if min_h is None else min_h) * 3600
+        hi = float(self.max_h if max_h is None else max_h) * 3600
+        if until == "morning":
+            sec = next_morning(self.clock, 8, t) - t
+        elif until is not None and str(until).strip():
+            try:
+                sec = float(until) - t
+            except (TypeError, ValueError):
+                return 0, "", "到几点看不懂"
+        else:
+            if isinstance(hours, bool) or hours is None or (isinstance(hours, str) and not hours.strip()):
+                return 0, "", "要选多久"
+            try:
+                sec = float(hours) * 3600
+            except (TypeError, ValueError):
+                return 0, "", "时长看不懂：写小时数（比如 2）"
+            if sec != sec:
+                return 0, "", "时长看不懂：写小时数（比如 2）"
+        if sec <= 0:
+            return 0, "", "时长要大于 0"
+        if sec < lo:
+            return lo, f"最短 {left_text(lo)}", ""
+        if sec > hi:
+            return hi, f"按最长 {left_text(hi)}截了", ""
+        return sec, "", ""
+
+    def add(self, kind, gk="*", *, hours=None, until=None, show="", by="面板", what=None, now=None, min_h=None, max_h=None) -> dict:
+        """设一条 → {"ok", "id", "hold", "msg", "undo", "why"}；kind 不在 kinds 里 / 时长看不懂 → ok=False"""
+        t = time.time() if now is None else float(now)
+        kind, gk = str(kind or ""), str(gk or "*")
+        if self.kinds and kind not in self.kinds:
+            return {"ok": False, "why": "不认识的操作", "msg": "不认识的操作"}
+        sec, note, bad = self.span(hours, until, t, min_h=min_h, max_h=max_h)
+        if bad:
+            return {"ok": False, "why": bad, "msg": bad}
+        hid = self.hid(kind, gk)
+        old = self._get(hid, t)
+        h = {"kind": kind, "gk": gk, "show": str(show or HOLD_SCOPE.get(gk) or gk)[:40], "what": str(what or self.kinds.get(kind) or kind)[:40],
+             "at": t, "by": str(by or "面板")[:24]}
+        self.exp.put(hid, h, until=t + sec)
+        self._save()
+        row = self._row(hid, t)
+        self._emit("add", row)
+        msg = (f"好了：{_ww(row['where'], row['what'])}，{_to(row['until_text'])}（{left_text(sec)}）自己恢复" + (f"，{note}" if note else "")
+               + ("（换掉了原来那条）" if old else "") + "。")
+        return {"ok": True, "id": hid, "hold": row, "msg": msg, "undo": {"op": "unhold", "id": hid}, "why": ""}
+
+    def _get(self, hid, now):
+        e = self.exp.d.get(str(hid))
+        if not e or "v" not in e or not isinstance(e.get("v"), dict):
+            return None
+        return e if float(e.get("until") or 0) > now else None
+
+    def undo(self, hid, *, now=None, by="面板") -> dict:
+        """撤销一条 → {"ok", "msg", "hold"}；已经没了（到点了 / 撤过了）→ ok=True、msg 照实说"""
+        t = time.time() if now is None else float(now)
+        self.sweep(t)
+        e = self._get(str(hid or ""), t)
+        if e is None:
+            return {"ok": True, "msg": "那一条已经没了（到点了，或者撤过了）。", "hold": None}
+        row = self._row(str(hid), t)
+        self.exp.drop(str(hid))
+        self._save()
+        row["undone_by"] = str(by or "面板")
+        self._emit("undo", row)
+        return {"ok": True, "msg": f"撤销了：{_ww(row['where'], row['what'])}（原来{_to(row['until_text'])}）。", "hold": row}
+
+    def sweep(self, now=None) -> list:
+        """到点的清掉（每条记一次 expire）→ 清掉的那几条"""
+        t = time.time() if now is None else float(now)
+        gone = []
+        for hid in list(self.exp.d):
+            e = self.exp.d.get(hid) or {}
+            if "v" in e and isinstance(e.get("v"), dict) and float(e.get("until") or 0) <= t:
+                gone.append(self._row(hid, t, expired=True))
+                self.exp.drop(hid)
+            elif "v" in e and not isinstance(e.get("v"), dict):
+                self.exp.drop(hid)
+        if gone:
+            self._save()
+            for g in gone:
+                self._emit("expire", g)
+        return gone
+
+    def _row(self, hid, now, expired=False) -> dict:
+        e = self.exp.d.get(hid) or {}
+        v = dict(e.get("v") or {})
+        u = float(e.get("until") or 0)
+        gk = str(v.get("gk") or "*")
+        show = str(v.get("show") or HOLD_SCOPE.get(gk) or gk)
+        return {"id": hid, "kind": v.get("kind", ""), "what": v.get("what", ""), "gk": gk, "show": show,
+                "where": "所有群" if gk == "*" else show, "until": int(u), "until_text": until_text(u, now, self.clock),
+                "left": 0 if expired else max(0, int(u - now)), "by": v.get("by", ""), "at": int(float(v.get("at") or 0)),
+                "undo": {"op": "unhold", "id": hid}}
+
+    def active(self, kind, *gks, star=True, now=None):
+        """这几个群键（再加「*」，star=False 不加）里有没有这一种临时设置 → 最晚到点的那一条（view 里那一行的写法）/ None"""
+        t = time.time() if now is None else float(now)
+        self.sweep(t)
+        keys = [str(g) for g in gks if str(g or "")] + (["*"] if star else [])
+        hits = [self._row(self.hid(kind, g), t) for g in dict.fromkeys(keys) if self._get(self.hid(kind, g), t)]
+        return max(hits, key=lambda r: r["until"]) if hits else None
+
+    def rows(self, now=None) -> list:
+        t = time.time() if now is None else float(now)
+        self.sweep(t)
+        rows = [self._row(h, t) for h in list(self.exp.d) if self._get(h, t)]
+        return sorted(rows, key=lambda r: (r["until"], r["id"]))
+
+    def view(self, now=None) -> dict:
+        """面板「这一阵」块要的：{"rows": [{"id", "kind", "what", "where", "show", "gk", "until", "until_text", "left", "by", "at",
+        "undo": {"op": "unhold", "id"}}], "n"}（gk 是插件自己的存档键 / * / p，不是原号）"""
+        rows = self.rows(now)
+        return {"rows": rows, "n": len(rows)}
+
+    def text(self, now=None, limit=3) -> str:
+        """/x 状态 第一行用：「临时 2 条：所有群安静（到 21:00）；群#k3fa 先不看图（到明天 08:00）」；没有 → ''"""
+        rows = self.rows(now)
+        if not rows:
+            return ""
+        bits = [f"{_ww(r['where'], r['what'])}（{_to(r['until_text'])}）" for r in rows[: max(1, int(limit))]]
+        return f"临时 {len(rows)} 条：" + "；".join(bits) + ("……" if len(rows) > limit else "")
+
+    def why(self, kind, *gks, star=True, now=None) -> str:
+        """拦截处的原因句：「面板设了先不看图（到 16:00）」/「面板设了所有群先不看图（到 16:00）」；没有 → ''"""
+        h = self.active(kind, *gks, star=star, now=now)
+        if not h:
+            return ""
+        where = "所有群" if h["gk"] == "*" else ("私聊" if h["gk"] == "p" else "")
+        return f"{h['by'] or '面板'}设了{where}{h['what']}（{_to(h['until_text'])}）"
+
+
+def mask_group(name) -> str:
+    """群名打码（面板默认）：前 2 个字 + …（不超过 2 个字的留 1 个字）；没有 → ''"""
+    s = _WS.sub("", str(name or ""))
+    s = "".join(ch for ch in s if ch.isprintable())
+    if not s:
+        return ""
+    return scrub_digits(s[: 2 if len(s) > 2 else 1]) + "…"
+
+
+class SeenGroups:
+    """见过的群（「这一阵」选群下拉用，重启以后不再是空的）：最多 cap 个，新见的 / 最近说过话的在前。
+    原号和群名只存在插件自己的数据目录（JsonStore 的一节）；给面板的 view() 只有 ref（masker.ref，按钮带回来用 from_ref 认）、
+    打码的编号和打码的群名。gap 秒内同一个群再见到不写盘（不是每条消息都标脏）。
+        self.seen = fk.SeenGroups(self.store, self.masker)
+        self.seen.saw(group_id, group_name)       # 群里来消息时
+        self.seen.view()                          # → [{"ref", "show", "name"}]（full=True 时另加 raw_id / raw_name）
+        self.seen.from_ref(ref)                   # 面板带回来的 ref → 原来的群键（认不出 → None）
+    群键不是裸群号的（群管说了算存的是「平台:群号」）：kind 给自己面板用的 ref 前缀，show 给一个 群键 →「群#xxxx」的函数，
+    跟面板别处的编号对得上（默认 masker.gid(群键)）。view() 给的 ref 是 masker.key 的写法（不登记进 Masker 的 ref 表，
+    不挤掉别的；按钮带回来用 from_ref 认）。lazy=True：只改存档里那一份、不标脏（插件自己有常写的东西时用：新群一来不整份重写，
+    跟着下一次写盘一起写）"""
+
+    def __init__(self, store=None, masker=None, *, section="seen_groups", cap=50, kind="g", gap=3600.0, show=None, lazy=False):
+        self.store = store
+        self.masker = masker
+        self.show = show
+        self.lazy = bool(lazy)
+        self.section = section
+        self.cap = int(cap)
+        self.kind = str(kind)
+        self.gap = float(gap)
+        data = store.data.get(section) if store is not None and isinstance(getattr(store, "data", None), dict) else None
+        self._list = [x for x in (data or []) if isinstance(x, dict) and norm_id(x.get("id"))][: self.cap] if isinstance(data, list) else []
+
+    def _save(self) -> None:
+        if self.store is not None:
+            self.store.data[self.section] = self._list
+            if not self.lazy:
+                self.store.mark()
+
+    def saw(self, gid, name="", now=None) -> bool:
+        """见到一个群（gid：插件自己的群键，原号也行）→ 这次写没写（新群、改了名、上次见是 gap 秒以前）"""
+        g = norm_id(gid)
+        if not g:
+            return False
+        t = time.time() if now is None else float(now)
+        nm = _WS.sub(" ", str(name or "")).strip()[:60]
+        for i, x in enumerate(self._list):
+            if norm_id(x.get("id")) == g:
+                if (nm and nm != x.get("name")) or t - float(x.get("t") or 0) >= self.gap:
+                    x.update(t=t, **({"name": nm} if nm else {}))
+                    self._list.insert(0, self._list.pop(i))
+                    self._save()
+                    return True
+                return False
+        self._list.insert(0, {"id": g, "name": nm, "t": t})
+        del self._list[self.cap:]
+        self._save()
+        return True
+
+    def keys(self) -> list:
+        return [norm_id(x.get("id")) for x in self._list]
+
+    def view(self, *, full=False) -> list:
+        out = []
+        for x in self._list:
+            g = norm_id(x.get("id"))
+            ref = self.masker.key(self.kind, g) if self.masker is not None else ""
+            try:
+                show = self.show(g) if callable(self.show) else (self.masker.gid(g) if self.masker is not None else "群#?")
+            except Exception:  # noqa: BLE001
+                show = "群#?"
+            row = {"ref": ref, "show": show, "name": mask_group(x.get("name"))}
+            if full:
+                row.update(raw_id=g, raw_name=str(x.get("name") or ""))
+            out.append(row)
+        return out
+
+    def from_ref(self, ref):
+        r = str(ref or "")
+        if not r or self.masker is None:
+            return None
+        v = self.masker.reveal(r)
+        if v is not None and v in self.keys():
+            return v
+        return next((g for g in self.keys() if self.masker.key(self.kind, g) == r), None)

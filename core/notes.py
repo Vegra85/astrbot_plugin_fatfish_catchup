@@ -47,7 +47,7 @@ CAUSE = {
 }
 CAUSE_MIXED = "那时候你这边掉线了、出了错，没收到或没回上"  # 并进来的几条有的是掉线时发的、有的是模型出错没回上的（B6）
 KIND_NAME = {"restart": "AstrBot 重启", "napcat": "QQ（NapCat）断开又连上", "model": "模型出错", "manual": "手动补一次",
-             "deferred": "延后的补回（让路结束）"}
+             "deferred": "延后的补回（放行了）"}
 PAUSE_WHY = "补的时候模型又出错，先停了"  # 一批补回先补一个探路，没回上就停：剩下的记成「没回上」，原因写这句（core/flight.py 用它）
 OWED_SHOW = 6  # /补回 「还欠着」那一行最多列几笔
 AFTER_SHOW = 3  # 「他恢复后又说了」最多写几句（B6：catchup-05；跟 core/pick.py 的 AFTER_MAX 一样）
@@ -361,7 +361,7 @@ def status_text(tr, conf, now, tz=None, version="", on=True, scope=None, head=No
            "units_total": 最近一次一共补了几个对话, "failed_total": 一共几条等着补}
     head（B8）：放在最前面的几行（「体检：1 项错误、2 项警告（发 /补回 体检 看）」、协议端自检那一行）；不给 = 跟以前一模一样"""
     lines = [x for x in str(head or "").splitlines() if x.strip()]
-    lines.append(f"鱼力max · 掉线补回 v{version}" + ("" if on else "（总开关关着：不补）"))
+    lines.append(f"鱼力max · 掉线补回 v{version}" + ("" if on else "（「开启 鱼力max · 掉线补回」关着：不补）"))
     last = tr.outages[-1] if tr.outages else None
     if not last:
         lines.append("还没掉过线（装上以后没遇到过要补的）。")

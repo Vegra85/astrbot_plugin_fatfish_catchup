@@ -5,555 +5,236 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>鱼力max · 掉线补回</title>
 <style>
-  :root {
-    --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --line:#e5e7eb; --card:#f6f8fa; --accent:#2563eb;
-    --bad:#c62828; --bad-bg:#fdecea; --warn:#9a5b00; --warn-bg:#fff4d6; --ok:#15803d; --ok-bg:#e7f6ec; --skip:#6b7280; --skip-bg:#f1f3f5;
-  }
-  html[data-theme="dark"] {
-    --bg:#16181d; --fg:#e6e6e6; --muted:#9aa4b2; --line:#2c313a; --card:#1e2128; --accent:#60a5fa;
-    --bad:#f87171; --bad-bg:#3b1e1e; --warn:#fbbf24; --warn-bg:#3a2f12; --ok:#4ade80; --ok-bg:#14301f; --skip:#9ca3af; --skip-bg:#24272e;
-  }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  h2 { font-size:15px; margin:22px 0 8px; }
-  p { margin:4px 0; }
-  a { color:var(--accent); }
-  .muted { color:var(--muted); }
-  .sub { color:var(--muted); margin:0 0 10px; font-size:13px; }
-  .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
-  .top .brand { font-size:15px; }
-  .top .brand b { font-size:16px; }
-  .top .tools { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .sep { color:var(--muted); margin:0 2px; }
-  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
-  .switch { display:inline-flex; align-items:center; gap:6px; cursor:pointer; user-select:none; padding:2px 10px; border:1px solid var(--line); border-radius:16px; }
-  .switch input { margin:0; }
-  body.full .switch { border-color:var(--warn); color:var(--warn); }
-  .fullbar { margin:10px 0 0; padding:6px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn); border:1px solid var(--warn); font-weight:600; }
-  .err { margin:10px 0 0; padding:6px 12px; border-radius:8px; background:var(--bad-bg); color:var(--bad); }
-  .docbar { display:block; width:100%; text-align:left; margin:12px 0 0; padding:8px 12px; border-radius:8px; border:1px solid var(--line); font:inherit; cursor:pointer; background:var(--skip-bg); color:var(--fg); }
-  .docbar.error { background:var(--bad-bg); border-color:var(--bad); color:var(--bad); }
-  .docbar.warn { background:var(--warn-bg); border-color:var(--warn); color:var(--warn); }
-  .docbar.ok { background:var(--ok-bg); border-color:var(--ok); color:var(--ok); }
-  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:14px 0 6px; border-bottom:1px solid var(--line); padding-bottom:8px; }
-  .tabs button { font:inherit; font-size:13px; padding:4px 14px; border-radius:16px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin:0; }
-  .tabs button:hover { border-color:var(--accent); color:var(--accent); }
-  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; min-width:0; }
-  .card b { display:block; font-size:20px; overflow-wrap:anywhere; }
-  .card b.txt { font-size:15px; padding:3px 0; }
-  .card span { color:var(--muted); font-size:12px; display:block; }
-  .card small { display:block; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
-  .card.warn { border-color:var(--warn); background:var(--warn-bg); }
-  .card.warn b, .card.warn small { color:var(--warn); }
-  .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:10px; -webkit-overflow-scrolling:touch; }
-  table { border-collapse:collapse; width:100%; min-width:640px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; font-size:12px; background:var(--card); white-space:nowrap; }
-  tbody tr:last-child td { border-bottom:none; }
-  tr.free td { color:var(--muted); }
-  td.nw { white-space:nowrap; }
-  .empty { color:var(--muted); padding:10px; }
-  .tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--line); white-space:nowrap; }
-  .tag.bad { color:var(--bad); border-color:var(--bad); }
-  .tag.ok { color:var(--ok); border-color:var(--ok); }
-  .tag.tip { color:var(--accent); border-color:var(--accent); }
-  .tag.warn { color:var(--warn); border-color:var(--warn); }
-  .tag.skip { color:var(--skip); border-color:var(--skip); }
-  .raw { color:var(--warn); }
-  button { font:inherit; font-size:12px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin:0 4px 2px 0; }
-  button:hover { border-color:var(--accent); color:var(--accent); }
-  button:disabled { opacity:.5; cursor:default; }
-  button.big { font-size:13px; padding:5px 14px; }
-  .act { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
-  .act .row { margin:4px 0; }
-  .act input { width:6em; font:inherit; font-size:13px; padding:2px 4px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; }
-  pre.out { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0 0; font:13px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  .act pre.out { background:var(--bg); }
-  .plain { list-style:none; padding:0; margin:6px 0; }
-  .plain li { margin:2px 0; overflow-wrap:anywhere; }
-  .row { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
-  .row h2 { margin:14px 0 6px; }
-  .lead { font-size:15px; margin:6px 0 10px; }
-  .lines span { display:block; }
-  .foot { margin-top:28px; padding-top:10px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap; gap:6px 18px; }
-  @media (max-width: 520px) { body { padding:10px; } .top .brand { font-size:14px; } .card b { font-size:18px; } }
+  /* 外壳（fishkit_panel.js）自带样式；这里只放本插件那几块用的 */
+  .cu-tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--fp-line); white-space:nowrap; margin-left:4px; }
+  .cu-tag.ok { color:var(--fp-good); border-color:var(--fp-good); }
+  .cu-tag.warn { border-color:var(--fp-warn); background:var(--fp-wash-warn); }
+  .cu-tag.tip { color:var(--fp-acc); border-color:var(--fp-acc); }
+  .cu-raw { color:var(--fp-badfg); }
+  .cu-lines > span { display:block; }
+  .cu-h { font-weight:600; margin:10px 0 2px; }
+  .cu-h:first-child { margin-top:0; }
+  .cu-h .fp-muted { font-weight:400; }
+  .cu-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:6px 0; }
+  .cu-out { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; padding:8px 12px; border-radius:8px; border:1px solid var(--fp-line);
+            background:var(--fp-card); font:13px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .cu-list { margin:4px 0; padding-left:18px; }
+  .cu-list li { margin:2px 0; overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <b id="t-name">鱼力max · 掉线补回</b> <span id="t-ver" class="muted"></span><span class="sep">·</span><span id="t-astr" class="muted">AstrBot ?</span><span class="sep">·</span>总开关：<span id="t-sw" class="muted">?</span>
-  </div>
-  <div class="tools">
-    <label class="switch" title="默认关；刷新页面就关，开着 5 分钟后自动关"><input type="checkbox" id="full"> 显示完整号码</label>
-    <span id="upd" class="muted"></span>
-  </div>
-</header>
-<div id="fullbar" class="fullbar" hidden>正在显示完整号码和名字，截图前记得关（<span id="fullleft">5:00</span> 后自动关）</div>
-<div id="err" class="err" hidden></div>
-<button type="button" id="docbar" class="docbar unknown">体检：读取中…</button>
-
-<nav class="tabs" id="tabs" role="tablist">
-  <button type="button" data-tab="doctor">体检</button>
-  <button type="button" data-tab="home" class="on">总览</button>
-  <button type="button" data-tab="mine">本插件</button>
-  <button type="button" data-tab="spend">花费</button>
-  <button type="button" data-tab="faq">哪里不对</button>
-</nav>
-
-<section id="tab-home">
-  <p class="sub">AstrBot 重启、QQ 掉线、模型出错的那段时间，别人私聊它、群里 @ 它的话：恢复以后去翻聊天记录，冲它说的、它没回的按对话补回一次。补回用的是这个会话的对话模型，回的是本来就该回的那句。</p>
-  <h2>今天</h2>
-  <div class="cards">
-    <div class="card"><b id="c-replays">-</b><span>今天补回（交给对话模型回的）</span><small id="s-replays"></small></div>
-    <div class="card"><b id="c-queue">-</b><span>待补 / 延后 / 欠着</span><small id="s-queue"></small></div>
-    <div class="card"><b id="c-last" class="txt">-</b><span>最近一次掉线（重启 / QQ 断开）</span><small id="s-last"></small></div>
-    <div class="card" id="card-meta"><b id="c-meta" class="txt">-</b><span>断线识别（NapCat 断开又连上）</span><small id="s-meta"></small></div>
-  </div>
-
-  <h2>动手</h2>
-  <div class="act">
-    <div class="row">
-      <button type="button" id="run" class="big">手动补一次</button>
-      <span class="sub" style="margin:0">最近「最长补多久以前的」以内、装上以后的；跟 /补回 现在一样（会真补、真发消息）</span>
-    </div>
-    <div class="row">
-      <button type="button" id="drill" class="big">演习（不发消息、不花钱）</button>
-      <label>看最近 <input id="drill-min" type="number" min="1" max="9999" step="1" value="30"> 分钟</label>
-      <span class="sub" id="drill-note" style="margin:0"></span>
-    </div>
-    <p class="sub" style="margin:4px 0 0">演习只读：照常翻聊天记录、按规则挑，当这段时间掉线了，列出会补谁、不补的为什么；不补、不发消息、不调模型。</p>
-    <pre id="act-out" class="out" hidden></pre>
-  </div>
-
-  <h2>现在（跟 /补回 看到的一样）</h2>
-  <pre id="status" class="out">-</pre>
-  <p class="sub" style="margin-top:8px">每次补了谁、待补 / 延后 / 欠着的明细、能力卡在「本插件」页；哪里没配好看「体检」；补回用了多少 token 看「花费」。</p>
-</section>
-
-<section id="tab-mine" hidden>
-  <h2>最近几次</h2>
-  <p class="sub">每一次补回、每个对话的结局（发出 / 被清空 / 出错 / 延后 / 被并走…）；没补的写原因和条数。</p>
-  <div class="wrap"><table id="t-out"></table></div>
-
-  <h2>待补（模型出错没回上、等着补的）</h2>
-  <p class="sub">这个会话回上了一句就补它的；超时、限流、欠费这类全局故障，任何一个会话回上了一句就一起补（每个会话 30 分钟最多一次）。</p>
-  <div class="wrap"><table id="t-failed"></table></div>
-
-  <h2>延后（让路中）</h2>
-  <p class="sub">群管让它静音着、被禁言、活人感免打扰、QQ 又断了、这个会话一直在回……的时候不扔：先放在这里，每 30 秒看一次，放行了照补（还按原消息的时间算，超过「最长补多久以前的」的不补了）。</p>
-  <div class="wrap"><table id="t-deferred"></table></div>
-
-  <h2>欠着</h2>
-  <p class="sub">QQ 一直没连上、拿不到聊天记录的那几段：连上了、拿得到记录了接着补（仍按「最长补多久以前的」算）。</p>
-  <div class="wrap"><table id="t-owed"></table></div>
-
-  <h2>能力卡</h2>
-  <p class="sub">协议端自检（QQ 连上以后自动跑一次：最近会话、翻一条群 / 私聊记录、60 秒内有没有 NapCat 的心跳）和这个 AstrBot 上各走哪一路。</p>
-  <ul class="plain" id="probes"></ul>
-  <div class="wrap"><table id="t-caps"></table></div>
-</section>
-
-<section id="tab-doctor" hidden>
-  <div class="row"><h2 id="doc-head">体检</h2><button type="button" id="doc-re">重新检查</button></div>
-  <p class="sub" id="doc-sub">只读：不调模型、不连外网、不改任何设置。</p>
-  <ul class="plain sub" id="doc-probes"></ul>
-  <div class="wrap"><table id="t-doctor"></table></div>
-</section>
-
-<section id="tab-spend" hidden>
-  <h2>花费</h2>
-  <p class="lead" id="sp-head"></p>
-  <p class="sub" id="sp-sub"></p>
-  <div class="wrap"><table id="t-spend"></table></div>
-  <ul class="plain" id="sp-after"></ul>
-  <p class="sub" id="sp-opt"></p>
-  <p class="sub" id="sp-note"></p>
-  <ul class="plain sub" id="sp-where"></ul>
-</section>
-
-<section id="tab-faq" hidden>
-  <h2>哪里不对</h2>
-  <p class="sub">症状 → 先看什么 → 改哪项（跟 README「常见问题」是同一份）。面板不改配置，只写去哪改；写着「先打开「显示高级项」」的，在本插件配置最上面打开「显示高级项」才看得到。</p>
-  <div class="wrap"><table id="t-faq"></table></div>
-</section>
-
-<footer class="foot">
-  <span>说明：<a href="https://github.com/Vegra85/astrbot_plugin_fatfish_catchup#readme" target="_blank" rel="noopener noreferrer">github.com/Vegra85/astrbot_plugin_fatfish_catchup</a></span>
-  <span>反馈：<a href="https://github.com/Vegra85/astrbot_plugin_fatfish_catchup/issues" target="_blank" rel="noopener noreferrer">github.com/Vegra85/astrbot_plugin_fatfish_catchup/issues</a>（贴日志、截图前先关「显示完整号码」）</span>
-  <span id="foot-note">号码和群名默认打码；面板只给 AstrBot 管理员看</span>
-</footer>
-
+<script src="fishkit_panel.js"></script>
 <script>
 (function () {
   "use strict";
-  // 插件页在 AstrBot 的 sandbox iframe 里：不用浏览器存储（开关、停在哪个标签都不记，刷新就回到「总览」、完整号码就关）
-  const POLL_MS = 15000; // state 15 秒一刷（标签页不在前台就停、正在填演习分钟数时也不刷）
-  const FULL_MS = 5 * 60 * 1000; // 「显示完整号码」5 分钟后自动关
-  const BRIDGE_MS = 5000; // 等 AstrBot 的桥最多 5 秒
-  const SIDE_MS = 60000; // 体检 / 花费页开着时 60 秒一刷（后端体检本来就缓存 60 秒）
-  const TABS = ["doctor", "home", "mine", "spend", "faq"];
-  const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-  const msg = (e) => (e && e.message ? e.message : String(e));
+  // 鱼力max · 掉线补回的面板：顶栏、状态块、体检明细（每一条下面的「去改」）、「这一阵」、花了多少、页脚、轮询、显示完整号码这些
+  // 都在共用的 fishkit_panel.js 里（统一做法十.2、十一），这里只画本插件自己的：「这一阵」的按钮（先不补）；「最有用的那一块」= 最近补回的几条
+  // （空的时候直接放演习按钮）；折叠块：等着补的、最近几次（一次一行，点开看每个对话）、手动补 / 演习；排查用：QQ 连接（NapCat）自检、/补回 的原文。
+  // 按钮只带 op 和分钟数（后端不收号码）；页面上不靠原号码干活。
+  var ui = { drillOut: "" };   // 演习的结果（只在这一页里记，刷新就没了）
+  var DRILL_MINS = [15, 30, 60, 120];   // 演习看最近几分钟：几个按钮（超过「最长补多久以前的」的不列）
+  var OFF_TEXT = "「开启 鱼力max · 掉线补回」关着：什么都不补（插件卡片上的齿轮里打开它，先打开「显示高级项」）";
 
-  let api = null;
-  let st = null;
-  let tab = "home";
-  let full = false;
-  let fullOpen = false;
-  let fullEnd = 0;
-  let fullTimer = null;
-  let lastOk = 0;
-  let docAt = 0;
-  let spendAt = 0;
-  let seq = 0;
-  let busy = false;
-
-  function showErr(text) {
-    $("err").hidden = !text;
-    $("err").textContent = text || "";
-  }
-  function editing() {
-    const a = document.activeElement;
-    return !!(a && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA") && a.type !== "checkbox");
-  }
-
-  // 对话 / 群：后端默认只给打码的称呼（群#xxxx 小* / 私聊 阿*）；开了「显示完整号码」才有 raw_where（原号、全名）和 who.raw_id
+  function F() { return window.FishPanel; }
+  function esc(s) { return F().esc(s); }
+  // 对话：后端默认只给打码的称呼（群#xxxx 小* / 私聊 阿*）；开了「显示完整号码」才有 raw_where（原号、全名）和 who.raw_id
   function where(x) {
-    if (!x) return '<span class="muted">—</span>';
-    if (full && x.raw_where) {
-      const id = x.who && x.who.raw_id && String(x.raw_where).indexOf(x.who.raw_id) < 0 ? "（" + x.who.raw_id + "）" : "";
-      return '<span class="raw" title="' + esc(x.where) + '">' + esc(x.raw_where + id) + "</span>";
+    if (!x) return '<span class="fp-muted">—</span>';
+    if (F().full && x.raw_where) {
+      var id = x.who && x.who.raw_id && String(x.raw_where).indexOf(x.who.raw_id) < 0 ? "（" + x.who.raw_id + "）" : "";
+      return '<span class="cu-raw">' + esc(x.raw_where + id) + "</span>";
     }
     return esc(x.where || "—");
   }
-  function tag(cls, text, title) {
-    return '<span class="tag ' + esc(cls) + '"' + (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(text) + "</span>";
-  }
+  function tag(text, cls) { return '<span class="cu-tag ' + esc(cls || "") + '">' + esc(text) + "</span>"; }
   function when(t, ago) {
-    if (!t) return '<span class="muted">—</span>';
-    return esc(t) + (ago ? ' <span class="muted">' + esc(ago) + "</span>" : "");
+    if (!t) return '<span class="fp-muted">—</span>';
+    return esc(t) + (ago ? '<div class="fp-small fp-muted">' + esc(ago) + "</div>" : "");
   }
-  function table(el, head, rows, empty) {
-    if (!rows.length) {
-      el.innerHTML = '<tbody><tr><td class="empty">' + esc(empty) + "</td></tr></tbody>";
+  function endTag(end, later) {
+    if (!end) return "";
+    return tag(end, later ? "warn" : end === "发出" ? "ok" : "");
+  }
+  function holdWhy(st) {
+    var h = st.hold || {};
+    return h.on ? (h.why || "面板设了先不补") + "：要补先在上面「这一阵」里撤销" : "";
+  }
+
+  // ───── 「这一阵」：接下来 N 小时先不补（只有全局：所有对话）─────
+  function holdAsk(body) {
+    var n = Number(body.hours);
+    var span = body.until === "morning" ? "到明早 8 点" : "接下来 " + (n < 1 ? Math.round(n * 60) + " 分钟" : n + " 小时");
+    return { title: span + "先不补？", ok: "先不补",
+      lines: ["这段时间里本来要补的（重启、QQ 掉线、模型出错没回上的）都不补，记成「没补」，过后也不再补。",
+              "到点自己恢复；撤销只管之后的。手动补也先不补，演习照样能用。"] };
+  }
+  function holdButtons(st) {
+    return [{ label: "先不补", kind: "noreplay", noScope: true, why: st.enabled === false ? OFF_TEXT : "", ask: holdAsk }];
+  }
+  function holdRows(st) {
+    // 后端给的是「还剩几分钟」（left_min：JSON 里不放时间戳）；外壳的 P.until 认的是秒
+    return ((st.holds || {}).rows || []).map(function (r) { return Object.assign({}, r, { left: (Number(r.left_min) || 0) * 60 }); });
+  }
+
+  // ───── 演习（不发消息、不花钱）：几个分钟按钮 ─────
+  function drillLeft(st) { var d = st.drill || {}; return d.left == null ? "?" : d.left; }
+  function drillBar(st) {
+    var d = st.drill || {}, mx = Number(d.max_min) || 0, off = st.enabled === false;
+    var mins = DRILL_MINS.filter(function (m) { return !mx || m <= mx; });
+    if (!mins.length) mins = [mx || 30];
+    return '<div class="cu-bar"><span class="fp-small">演习（不发消息、不花钱）：看最近</span>' + mins.map(function (m) {
+      return '<button type="button" class="cu-drill mini" data-min="' + m + '"' + (off ? " disabled" : "") + ">" + m + " 分钟</button>";
+    }).join("") + '<span class="fp-small fp-muted">' + (d.max != null ? "今天还能演习 " + esc(drillLeft(st)) + " 次" : "") + "</span></div>";
+  }
+  function drillOut() { return '<div class="cu-out cu-dout"' + (ui.drillOut ? "" : " hidden") + ">" + esc(ui.drillOut) + "</div>"; }
+
+  // ───── 「最有用的那一块」：最近补回的几条 ─────
+  function renderMain(el, st, P) {
+    var rec = st.recent || [];
+    var last = st.last_outage ? '<div class="fp-small fp-muted" style="margin-top:6px">最近一次掉线：' + esc(st.last_outage) + "</div>" : "";
+    if (!rec.length) {
+      el.innerHTML = '<div class="fp-empty">还没补过：装上以后还没遇到过重启、QQ 掉线或者模型出错没回上的。</div>' +
+        (st.enabled === false ? '<div class="fp-small fp-muted">' + esc(OFF_TEXT) + "</div>" : drillBar(st) + drillOut()) + last;
       return;
     }
-    el.innerHTML = "<thead><tr>" + head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + rows.join("") + "</tbody>";
-  }
-  function agoMs(ms) {
-    const s = Math.max(0, Math.floor(ms / 1000));
-    return s < 60 ? s + " 秒前更新" : Math.floor(s / 60) + " 分钟前更新";
-  }
-  function mmss(ms) {
-    const s = Math.max(0, Math.ceil(ms / 1000));
-    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-  }
-  function showOut(text) {
-    $("act-out").hidden = !text;
-    $("act-out").textContent = text || "";
+    el.innerHTML = P.table(["什么时候", "谁", "结果"], rec.map(function (x) {
+      return [{ html: esc(x.t_text || "—") + '<div class="fp-small fp-muted">' + esc([x.kind_name, x.ago].filter(Boolean).join(" · ")) + "</div>" },
+        { html: where(x) + ' <span class="fp-muted">（' + esc(x.n == null ? "?" : x.n) + " 条）</span>" },
+        { html: endTag(x.end) || '<span class="fp-muted">—</span>' }];
+    })) + last;
   }
 
-  // ───────── 总览 ─────────
-  function render(d) {
-    if (!d) return;
-    $("t-name").textContent = d.name || "鱼力max · 掉线补回";
-    $("t-ver").textContent = d.version ? "v" + String(d.version).replace(/^v/, "") : "";
-    $("t-astr").textContent = "AstrBot " + (d.astrbot || "?");
-    $("t-sw").textContent = d.on ? "开" : "关（掉线、出错没回上的都不补）";
-    $("t-sw").className = d.on ? "ok" : "warn";
-    const bar = d.doctor_bar || {};
-    $("docbar").className = "docbar " + (bar.level || "unknown");
-    $("docbar").textContent = "体检：" + (bar.text || "…");
-    renderToday(d.today || {});
-    renderActions(d);
-    $("status").textContent = d.status || "-";
-    renderMine(d);
-    $("foot-note").textContent = d.footer || "号码和群名默认打码；面板只给 AstrBot 管理员看";
+  // ───── 折叠块：等着补的（模型出错没回上的、延后的、欠着的）─────
+  function pendingCount(st) { return ((st.brief || {}).pending) || 0; }
+  function head(title, n, note) {
+    return '<div class="cu-h">' + esc(title) + "（" + esc(n) + '）<span class="fp-small fp-muted"> · ' + esc(note) + "</span></div>";
   }
-
-  function renderToday(t) {
-    const r = t.replays || {}, q = t.queue || {}, l = t.last || {}, m = t.meta || {};
-    $("c-replays").textContent = r.text || "-";
-    $("s-replays").textContent = r.small || "";
-    $("c-queue").textContent = q.text || "-";
-    $("s-queue").textContent = q.small || "";
-    $("c-last").textContent = l.text || "-";
-    $("s-last").textContent = l.small || "";
-    $("c-meta").textContent = m.text || "-";
-    $("s-meta").textContent = m.small || "";
-    $("card-meta").classList.toggle("warn", m.ok === false);
-  }
-
-  function renderActions(d) {
-    const run = $("run");
-    if (!busy) {
-      run.disabled = !!d.running || !d.on;
-      run.textContent = d.running ? "正在补，等这一次补完" : "手动补一次";
-      $("drill").disabled = !d.on;
+  function renderPending(el, st, P) {
+    var h = "", failed = (st.failed || []).slice().reverse(), dq = (st.deferred || []).slice().reverse(), owed = st.owed || [];
+    if (failed.length) {
+      h += head("模型出错没回上的", failed.length + " 条", "这个会话又回上了一句就补；欠费、限流这类整个模型挂了的，好了一起补") +
+        P.table(["对话", "几点", "原话", "为什么"], failed.map(function (r) {
+          return [{ html: where(r) }, { html: when(r.t_text, r.ago) }, r.text || "",
+            { html: esc(r.why || "") + (r.global ? tag("模型整个挂了", "tip") : "") + (r.paused ? tag("补的时候又出错，先停了", "warn") : "") }];
+        }));
     }
-    const dr = d.drill || {};
-    const inp = $("drill-min");
-    if (dr.max_min) inp.max = dr.max_min;
-    if (document.activeElement !== inp && !inp.dataset.touched && dr.default) inp.value = dr.default;
-    $("drill-note").textContent = (dr.max != null ? "今天还能演习 " + (dr.left == null ? "?" : dr.left) + " 次（每天 " + dr.max + " 次）；" : "") + (dr.max_text || "");
+    if (dq.length) {
+      h += head("先放一放的", dq.length + " 个对话", "放行了照补（每 30 秒看一次），太久以前的就不补了") +
+        P.table(["对话", "为什么先不补", "第一条几点", "原话"], dq.map(function (x) {
+          return [{ html: where(x) + ' <span class="fp-muted">（' + esc(x.n) + " 条）</span>" + (x.kind_name ? '<div class="fp-small fp-muted">' + esc(x.kind_name) + "</div>" : "") },
+            { html: esc(x.why || "") + (x.tries ? '<div class="fp-small fp-muted">赶上它正在回、放回来 ' + esc(x.tries) + " 次</div>" : "") },
+            { html: when(x.t_text, x.ago) }, x.text || ""];
+        }));
+    }
+    if (owed.length) {
+      h += head("还欠着的", owed.length + " 笔", "QQ 连上了、拿得到聊天记录了接着补") +
+        P.table(["哪一笔", "原因", "什么时候记下的"], owed.map(function (e) {
+          return [{ html: e.conv ? where(e) : esc(e.text || "") }, (e.why || "") + (e.tries ? "（试过 " + e.tries + " 次）" : ""), { html: when(e.at_text, e.ago) }];
+        }));
+    }
+    el.innerHTML = h || '<div class="fp-empty">没有等着补的。</div>';
   }
 
-  // ───────── 本插件 ─────────
+  // ───── 折叠块：最近几次（一次一行；点开看每个对话的结果、没补的为什么）─────
   function unitLine(u, later) {
-    let s = where(u) + '<span class="muted">（' + esc(u.n == null ? "?" : u.n) + " 条）</span>";
-    if (u.end) s += " " + tag(later ? "warn" : u.end === "发出" ? "ok" : "skip", u.end);
-    if (u.why) s += ' <span class="muted">' + esc(u.why) + "</span>";
+    var s = where(u) + ' <span class="fp-muted">（' + esc(u.n == null ? "?" : u.n) + " 条）</span>" + endTag(u.end, later);
+    if (u.why) s += ' <span class="fp-muted">' + esc(u.why) + "</span>";
     return "<span>" + s + "</span>";
   }
-  function renderMine(d) {
-    table($("t-out"), ["什么时候补的", "哪种", "那段时间", "补了（每个对话的结局）", "没补 / 延后 / 备注"], (d.outages || []).map((o) => {
-      const got = (o.units || []).map((u) => unitLine(u, false)).join("") + (o.later || []).map((u) => unitLine(u, true)).join("");
-      const side = [];
-      if (o.skipped_text) side.push("<span>没补：" + esc(o.skipped_text) + "</span>");
-      if (o.deferred_text) side.push("<span>延后：" + esc(o.deferred_text) + "（放行了再补）</span>");
-      if (o.reacted) side.push("<span>贴了表情 " + esc(o.reacted) + " 个</span>");
-      const note = full && o.raw_note ? '<span class="raw">' + esc(o.raw_note) + "</span>" : (o.note ? '<span class="muted">' + esc(o.note) + "</span>" : "");
-      if (note) side.push(note);
-      return '<tr><td class="nw">' + when(o.at_text, o.ago) + "</td><td>" + esc(o.kind_name) + (o.owed ? " " + tag("tip", "接着补欠着的") : "") +
-        "</td><td>" + (o.from_text ? esc(o.from_text) + " – " + esc(o.to_text) + (o.span_text ? '<br><span class="muted">' + esc(o.span_text) + "</span>" : "") : '<span class="muted">—</span>') +
-        '</td><td class="lines">' + (got || '<span class="muted">没有要补的</span>') + '</td><td class="lines">' + (side.join("") || '<span class="muted">—</span>') + "</td></tr>";
-    }), "还没掉过线（装上以后没遇到过要补的）。");
-
-    table($("t-failed"), ["对话", "几点 · 多久以前", "原话", "原因"], (d.failed || []).slice().reverse().map((r) =>
-      "<tr><td>" + where(r) + '</td><td class="nw">' + when(r.t_text, r.ago) + "</td><td>" + esc(r.text) + "</td><td>" + esc(r.why) +
-      (r.global ? " " + tag("tip", "全局故障", "任何一个会话回上了一句就一起补") : "") + (r.paused ? " " + tag("warn", "先停了", "补的时候模型又出错，先停了") : "") + "</td></tr>"),
-    "没有。");
-
-    table($("t-deferred"), ["对话", "几条", "为什么先不补", "第一条几点发的", "什么时候延后的", "原话"], (d.deferred || []).slice().reverse().map((x) =>
-      "<tr><td>" + where(x) + (x.kind_name ? '<br><span class="muted">' + esc(x.kind_name) + "</span>" : "") + "</td><td>" + esc(x.n) +
-      "</td><td>" + esc(x.why) + (x.tries ? ' <span class="muted">（被并走放回来 ' + esc(x.tries) + " 次）</span>" : "") + '</td><td class="nw">' + when(x.t_text, x.ago) +
-      '</td><td class="nw">' + when(x.at_text, "") + "</td><td>" + esc(x.text) + "</td></tr>"),
-    "没有。");
-
-    table($("t-owed"), ["哪一笔", "哪种", "原因", "试过几次", "什么时候记下的"], (d.owed || []).map((e) =>
-      "<tr><td>" + (e.conv ? where(e) : esc(e.text)) + "</td><td>" + esc(e.kind) + "</td><td>" + esc(e.why) + "</td><td>" + esc(e.tries || 0) +
-      '</td><td class="nw">' + when(e.at_text, e.ago) + "</td></tr>"),
-    "没有。");
-
-    const c = d.caps || {};
-    $("probes").innerHTML = (c.probes || []).map((p) => "<li>协议端自检：" + esc(p) + "</li>").join("") ||
-      '<li class="muted">协议端自检还没跑（QQ 连上以后自动跑一次；也可以发 /补回 体检）。</li>';
-    table($("t-caps"), ["能力", "有没有", "现在怎样"], (c.rows || []).map((r) =>
-      "<tr><td>" + esc(r.title) + "</td><td>" + (r.ok ? tag("ok", "正常") : tag("warn", "打折扣")) + "</td><td>" + esc(r.now) + "</td></tr>"),
-    "还没探过（插件刚加载）。");
+  function outageLine(o) {
+    var s = (o.kind_name || "") + (o.span_text ? "，断了 " + o.span_text : "") + " → 补了 " + (o.n_units || 0) + " 个对话";
+    if (o.skipped_text) s += "；没补：" + o.skipped_text;
+    if (o.deferred_text) s += "；延后：" + o.deferred_text;
+    if (o.reacted) s += "；贴了表情 " + o.reacted + " 个";
+    return esc(s) + (o.owed ? tag("接着补欠着的", "tip") : "");
+  }
+  function renderOutages(el, st, P) {
+    var outs = st.outages || [];
+    el.innerHTML = P.table(["什么时候", "这一次"], outs.map(function (o) {
+      return [{ html: when(o.at_text, o.ago) }, { html: outageLine(o) }];
+    }), { empty: "还没掉过线（装上以后没遇到过要补的）。", moreKey: "outage", more: function (i) {
+      var o = outs[i] || {};
+      var got = (o.units || []).map(function (u) { return unitLine(u, false); }).join("") + (o.later || []).map(function (u) { return unitLine(u, true); }).join("");
+      var note = F().full && o.raw_note ? '<span class="cu-raw">' + esc(o.raw_note) + "</span>" : (o.note ? '<span class="fp-muted">' + esc(o.note) + "</span>" : "");
+      var span = o.from_text ? '<div class="fp-small fp-muted">那段时间：' + esc(o.from_text) + " – " + esc(o.to_text) + "</div>" : "";
+      return got || note || span ? span + '<div class="cu-lines">' + (got || '<span class="fp-muted">没有要补的</span>') + (note ? note : "") + "</div>" : "";
+    } });
   }
 
-  // ───────── 体检 / 哪里不对 ─────────
-  const ST = { error: ["错误", "bad"], warn: ["警告", "warn"], ok: ["正常", "ok"], skip: ["查不了", "skip"] };
-  const RANK = { error: 0, warn: 1, skip: 2, ok: 3 };
-  function renderDoctor(d) {
-    const items = (d.items || []).map((x, i) => [x, i]).sort((a, b) => (RANK[a[0].status] == null ? 9 : RANK[a[0].status]) -
-      (RANK[b[0].status] == null ? 9 : RANK[b[0].status]) || a[1] - b[1]).map((p) => p[0]);
-    const c = d.summary || {};
-    $("doc-head").textContent = (d.name || "鱼力max · 掉线补回") + " " + (d.version || "") + " 体检（AstrBot " + (d.astrbot || "?") + "）";
-    $("doc-sub").textContent = (c.error || 0) + " 项错误、" + (c.warn || 0) + " 项警告、" + (c.ok || 0) + " 项正常" + (c.skip ? "、" + c.skip + " 项查不了（不算问题）" : "") +
-      (d.at_text ? " · " + d.at_text + " 查的" : "") + " · 只读：不调模型、不连外网、不改任何设置 · 结果缓存 60 秒";
-    $("doc-probes").innerHTML = (d.probes || []).map((p) => "<li>协议端自检：" + esc(p) + "</li>").join("");
-    table($("t-doctor"), ["状态", "标题", "现在", "影响", "怎么改", "去哪改"], items.map((x) => {
-      const s = ST[x.status] || ["?", "skip"];
-      return "<tr><td>" + tag(s[1], s[0]) + "</td><td>" + esc(x.title) + (x.group ? '<br><span class="muted">' + esc(x.group) + "</span>" : "") +
-        "</td><td>" + esc(x.now) + "</td><td>" + esc(x.why) + "</td><td>" + esc(x.fix) + "</td><td>" + esc(x.where) + "</td></tr>";
-    }), "没有检查项。");
+  // ───── 折叠块：手动补 / 演习 ─────
+  function renderAct(el, st, P) {
+    // 放演习结果的那一块只在第一次画时放进去（之后每次刷新不动它）
+    P.once(el, '<div class="cu-run"></div><div class="cu-dbar"></div>' +
+      '<div class="fp-small fp-muted">演习只读：照常翻聊天记录、按规则挑，当这段时间掉线了，列出会补谁、不补的为什么；不补、不发消息、不调模型。</div>' +
+      '<div class="cu-out cu-dout" hidden></div>');
+    var off = st.enabled === false, hw = holdWhy(st);
+    el.querySelector(".cu-run").innerHTML = '<div class="cu-bar">' +
+      P.btn(st.running ? "正在补，等这一次补完" : "手动补一次", { op: "run" }, { why: off ? OFF_TEXT : hw, disabled: !!st.running, ask: {
+        title: "现在手动补一次？", ok: "补",
+        lines: ["补最近「最长补多久以前的」以内、装上以后没回上的：会真补、真发消息（跟 /补回 现在一样）。", "只想看会补谁：用下面的「演习」（不发消息、不花钱）。"] } }) +
+      '<span class="fp-small fp-muted">跟 /补回 现在一样</span></div>';
+    el.querySelector(".cu-dbar").innerHTML = drillBar(st);
+    var out = el.querySelector(".cu-dout");
+    out.hidden = !ui.drillOut;
+    out.textContent = ui.drillOut;
   }
-  function renderFaq(rows) {
-    table($("t-faq"), ["症状", "先看什么", "改哪项"], (rows || []).map((e) => "<tr><td><b>" + esc(e.symptom) + "</b></td><td>" + esc(e.look) +
-      '</td><td><ul class="plain">' + (e.fix || []).map((x) => "<li>" + (x.where ? esc(x.where) + " → " : "") + esc(x.how) + "</li>").join("") + "</ul></td></tr>"),
-    "没有。");
-  }
-
-  // ───────── 花费 ─────────
-  function renderSpend(s) {
-    $("sp-head").textContent = s.head || "";
-    $("sp-sub").textContent = s.sub || "";
-    const cols = s.cols || ["用途", "用哪个模型", "今天次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算花费", "7 天", "30 天", "失败 / 熔断"];
-    table($("t-spend"), cols, (s.rows || []).map((r) => "<tr" + (r.free ? ' class="free"' : "") + "><td>" + esc(r.use) + "</td><td>" + esc(r.model) +
-      "</td><td>" + esc(r.today) + "</td><td>" + esc(r.tokens) + "</td><td>" + esc(r.usd) + "</td><td>" + esc(r.d7) + "</td><td>" + esc(r.d30) +
-      "</td><td>" + esc(r.fail) + "</td></tr>"), "还没有数据。");
-    $("sp-after").innerHTML = (s.rows || []).map((r) => "<li><b>" + esc(r.use) + "</b>：" + esc(r.after) + "</li>").join("");
-    $("sp-opt").textContent = s.optional || "";
-    $("sp-note").textContent = s.note || "";
-    $("sp-where").innerHTML = (s.where || []).map((w) => "<li>" + esc(w.what) + "：" + esc(w.where) + "</li>").join("");
+  function onClick(ev, P) {
+    var b = ev.target && ev.target.closest ? ev.target.closest(".cu-drill") : null;
+    if (!b || b.disabled) return false;
+    var m = parseInt(b.getAttribute("data-min"), 10);
+    P.act({ op: "drill", minutes: isNaN(m) ? "" : m }, b).then(function (d) {
+      if (!d || !d.text) return;
+      ui.drillOut = d.text;
+      Array.prototype.forEach.call(document.querySelectorAll(".cu-dout"), function (out) { out.hidden = false; out.textContent = d.text; });
+    });
+    return true;
   }
 
-  // ───────── 取数 ─────────
-  async function load() {
-    if (!api || document.visibilityState === "hidden") return;
-    const my = ++seq;
-    const wantFull = full;
-    const p = {};
-    if (wantFull) {
-      p.full = 1;
-      if (fullOpen) p.open = 1;
-    }
-    try {
-      const d = await api.apiGet("state", p);
-      if (my !== seq || wantFull !== full) return; // 中间开关动过、或者有更新的请求：这次的不要
-      if (wantFull) fullOpen = false;
-      st = d;
-      lastOk = Date.now();
-      render(d);
-      showErr("");
-    } catch (e) {
-      if (my === seq) showErr("读不到插件状态：" + msg(e));
-    }
-  }
-  async function loadDoctor(fresh) {
-    if (!api) return;
-    try {
-      const d = fresh ? await api.apiPost("action", { op: "recheck" }) : await api.apiGet("doctor", {});
-      docAt = Date.now();
-      renderDoctor(d || {});
-      renderFaq((d || {}).faq);
-      showErr("");
-    } catch (e) {
-      showErr("读不到体检：" + msg(e));
-    }
-  }
-  async function loadSpend() {
-    if (!api) return;
-    try {
-      const d = await api.apiGet("spend", {});
-      spendAt = Date.now();
-      renderSpend(d || {});
-      showErr("");
-    } catch (e) {
-      showErr("读不到花费：" + msg(e));
-    }
-  }
-  function side() {
-    if ((tab === "doctor" || tab === "faq") && Date.now() - docAt > SIDE_MS) loadDoctor(false);
-    if (tab === "spend" && Date.now() - spendAt > SIDE_MS) loadSpend();
-  }
-  function tick() {
-    if (document.visibilityState === "hidden" || editing() || busy) return; // 不在前台 / 正在填 / 正在补：这一轮不刷
-    load();
-    side();
-  }
-  function show(name) {
-    if (TABS.indexOf(name) < 0) return;
-    tab = name;
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
-    TABS.forEach((n) => { $("tab-" + n).hidden = n !== name; });
-    side();
+  // ───── 排查用：QQ 连接（NapCat）自检、/补回 的原文 ─────
+  function renderDebug(el, st, P) {
+    var pr = st.selftest || [], seen = st.napcat || [];
+    el.innerHTML = '<div class="fp-small fp-muted">QQ 连接（NapCat）自检：QQ 连上以后自动跑一次（最近会话、翻一条群 / 私聊记录、60 秒内有没有 NapCat 的心跳）</div>' +
+      (pr.length ? '<ul class="cu-list">' + pr.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>"
+        : '<div class="fp-empty">还没跑（QQ 连上以后自动跑一次；也可以发 /补回 体检）。</div>') +
+      (seen.length ? '<div class="fp-small fp-muted">最后一次收到 NapCat 的东西：' + esc(seen.map(function (x) { return x.pid + " " + x.seen_ago; }).join("；")) + "</div>" : "") +
+      (st.installed_text ? '<div class="fp-small fp-muted">装上（开始记「收到过」）：' + esc(st.installed_text) + "</div>" : "") +
+      '<div class="fp-small fp-muted" style="margin-top:8px">/补回 的原文（跟私聊里 AstrBot 管理员看到的一样，打过码）：</div>' +
+      '<div class="cu-out">' + esc(st.status || "-") + "</div>";
   }
 
-  // 「显示完整号码」：默认关、不存；打开时顶上黄条，5 分钟后自动关；打开那一下后端记一条日志（不带号码）
-  function setFull(on) {
-    full = !!on;
-    $("full").checked = full;
-    clearTimeout(fullTimer);
-    fullTimer = null;
-    if (full) {
-      fullOpen = true;
-      fullEnd = Date.now() + FULL_MS;
-      fullTimer = setTimeout(() => setFull(false), FULL_MS);
-      $("fullleft").textContent = mmss(FULL_MS);
-    }
-    $("fullbar").hidden = !full;
-    document.body.classList.toggle("full", full);
-    if (st) render(st); // 关的时候马上把原号从页面上拿掉（下一次拿回来的本来就没有）
-    load();
+  if (!window.FishPanel) {   // fishkit_panel.js 没加载上（文件缺了 / 被拦了）：至少说一句人话
+    document.body.textContent = "面板脚本 fishkit_panel.js 没加载上：插件卡片底部最右的「⋯」→「重新安装」，或者到插件的 GitHub 页面反馈。";
+    return;
   }
-
-  async function runOnce(el) {
-    if (!api || busy) return;
-    busy = true;
-    el.disabled = true;
-    el.textContent = "正在补…（最多等 25 秒）";
-    showOut("");
-    seq++; // 正在路上的轮询拿回来的是补之前的：不要
-    try {
-      const body = { op: "run" };
-      if (full) body.full = 1;
-      const d = await api.apiPost("action", body);
-      st = d;
-      lastOk = Date.now();
-      showOut(d && d.last ? d.last : "补完了（看「本插件」页的「最近几次」）");
-      busy = false;
-      render(d);
-      showErr("");
-    } catch (e) {
-      showOut("没补成：" + msg(e));
-    } finally {
-      busy = false;
-      if (st) renderActions(st);
-      else { el.disabled = false; el.textContent = "手动补一次"; }
-    }
-  }
-  async function drillOnce(el) {
-    if (!api || busy) return;
-    const inp = $("drill-min");
-    const m = parseInt(inp.value, 10);
-    busy = true;
-    el.disabled = true;
-    showOut("演习中…（只读：翻聊天记录、按规则挑；不补、不发消息、不调模型）");
-    try {
-      const d = await api.apiPost("action", { op: "drill", minutes: isNaN(m) ? "" : m });
-      showOut((d && d.text) || "演习完了。");
-      if (st && d && d.drill) { st.drill = d.drill; }
-      showErr("");
-    } catch (e) {
-      showOut("没演习成：" + msg(e));
-    } finally {
-      busy = false;
-      el.disabled = false;
-      if (st) renderActions(st);
-    }
-  }
-
-  document.addEventListener("click", (ev) => {
-    const t = ev.target.closest("button");
-    if (!t) return;
-    if (t.dataset.tab) { show(t.dataset.tab); return; }
-    if (t.id === "docbar") { show("doctor"); return; }
-    if (t.id === "doc-re") {
-      t.disabled = true;
-      loadDoctor(true).finally(() => { t.disabled = false; });
-      return;
-    }
-    if (t.id === "run") { runOnce(t); return; }
-    if (t.id === "drill") { drillOnce(t); }
+  window.FishPanel.mount({
+    name: "掉线补回",
+    plugin: "astrbot_plugin_fatfish_catchup",
+    repo: "github.com/Vegra85/astrbot_plugin_fatfish_catchup",
+    poll: 15,
+    stats: function (st) {
+      var b = st.brief || {};
+      return ["今天补了 " + (b.replays || 0) + " 次", "等着补的 " + (b.pending || 0) + " 个"];
+    },
+    holds: {
+      title: "这一阵（临时，到点自己恢复）",
+      help: "先不补：接下来这段时间里本来要补的（重启、QQ 掉线、模型出错没回上的）都不补，记成「没补」，过后也不再补；到点自己恢复，撤销只管之后的。" +
+        "要折腾、要重启好几次，或者模型挂了一下午、好了不想一口气补一堆时用。只有「所有对话」一种；长期不补某个群用 AstrBot 的会话开关。",
+      scopes: false,
+      buttons: holdButtons,
+      rows: holdRows,
+      empty: "现在没有临时设置，到点该补的照常补。"
+    },
+    main: { title: "最近补回的", render: renderMain },
+    folds: [
+      { key: "pending", title: function (st) { var b = st.brief || {}; return "等着补的（" + pendingCount(st) + " 个" + (b.pending_text ? "：" + b.pending_text : "") + "）"; },
+        render: renderPending },
+      { key: "outages", title: function (st) { return "最近几次补回（" + (st.outages || []).length + " 次）"; }, render: renderOutages },
+      { key: "act", title: "手动补 / 演习", render: renderAct }
+    ],
+    debug: { title: "排查用", render: renderDebug },
+    onClick: onClick,
+    isState: function (d) { return !!(d && Array.isArray(d.outages) && d.brief); }
   });
-  $("full").addEventListener("change", (e) => setFull(e.target.checked));
-  $("drill-min").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") tick();
-  });
-  setInterval(() => {
-    $("upd").textContent = lastOk ? agoMs(Date.now() - lastOk) : "";
-    if (full) $("fullleft").textContent = mmss(fullEnd - Date.now());
-  }, 1000);
-
-  async function start() {
-    const until = Date.now() + BRIDGE_MS; // 按时间算（不按次数）：计时器粗的机器上也是最多 5 秒
-    while (!(window.AstrBotPluginView || window.AstrBotPluginPage) && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    api = window.AstrBotPluginView || window.AstrBotPluginPage || null;
-    if (!api) {
-      showErr("这个页面要在 AstrBot 的插件页面里打开。");
-      $("docbar").textContent = "体检：读不到（不在 AstrBot 的插件页面里）";
-      return;
-    }
-    try {
-      if (typeof api.ready === "function") await Promise.race([api.ready(), new Promise((r) => setTimeout(r, BRIDGE_MS))]);
-    } catch (_e) {
-      // 桥自己的 ready 出错也照样试着取数
-    }
-    await load();
-    setInterval(tick, POLL_MS);
-  }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
-  else start();
 })();
 </script>
 </body>

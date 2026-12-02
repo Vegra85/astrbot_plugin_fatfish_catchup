@@ -7,31 +7,31 @@
   "views": {
     "panel": {
       "title": "Catch-up panel",
-      "description": "Health check, catch-up status, spending, troubleshooting"
+      "description": "Status, pause catch-up for a while, recent catch-ups, health check details"
     }
   },
   "pages": {
     "panel": {
       "title": "Catch-up panel",
-      "description": "Health check, catch-up status, spending, troubleshooting"
+      "description": "Status, pause catch-up for a while, recent catch-ups, health check details"
     }
   },
   "config": {
     "enabled": {
       "description": "Enable FatFish · Catch-up",
-      "hint": "First time: fill in its name below, then open the Health check tab on this plugin's WebUI page (to send /补回 体检 in a private chat, first add your QQ number to AstrBot's admin IDs); all OK means you are set. Off = nothing missed during restarts, disconnects or model errors gets answered."
+      "hint": "Off = nothing missed during restarts, disconnects or model errors gets answered. To disable the whole plugin you can also flip the switch on its plugin card."
     },
     "names": {
       "description": "Its names / nicknames",
-      "hint": "The one to fill in: once filled, calling it by name in a group without @ counts as talking to it (at least 2 characters). Empty = only @ and quotes count. Its QQ nickname does not count by default."
+      "hint": "Calling it by name in a group without @ also counts as talking to it (at least 2 characters; its QQ nickname does not count). First time: works without it; the Catch-up panel (WebUI sidebar, Extensions) saying \"正常\" (OK) means you are set."
     },
     "max_age_min": {
       "description": "Catch up on messages up to this old (minutes)",
-      "hint": "Larger = older messages get answered too; anything older is skipped (the topic has usually moved on). Default 120 = 2 hours."
+      "hint": "Messages older than this are skipped (the topic has usually moved on); larger = older ones get answered too. In minutes; default 120 = 2 hours, at most 7 days."
     },
     "model_fail": {
       "description": "Also catch up on what a model error left unanswered",
-      "hint": "Off = only restarts and QQ disconnects are caught up; model errors are neither recorded nor retried. On: once a conversation (this group / this person's private chat) gets a reply again, what it missed there is answered."
+      "hint": "On: once a conversation gets a reply again, what it missed there is answered (each message at most twice); off = only restarts and QQ disconnects are caught up. With AstrBot's fallback chat models set, a model error switches models on the spot."
     },
     "private": {
       "description": "Catch up private chats",

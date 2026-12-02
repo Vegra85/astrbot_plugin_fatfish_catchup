@@ -12,12 +12,15 @@ main.py 串起来的部分造几样假的 AstrBot（跟 test_hooks 一样，不�
   F main.py 两段式「补过」：交出去只占位；进了模型算一次；45 秒没进模型算处理过；被并走回延后（最多 3 次）；出错回 failed
   G 一批先补一个探路：第一条模型又出错 → 剩下的不派、转成「补的时候模型又出错，先停了」（带着原来的行和键）→ 任何一个会话回上了一起放出来；
     同一个群里两个人：第二个等第一个有了结局才派
-  H 延后：群管静音 / 活人感免打扰 + 被 @ 也不回 / 断线 / 正在回 都进延后、不算补过；放行后照补；过期的记「让路期间过期」；
+  H 延后：群管静音 / 活人感免打扰 + 被 @ 也不回 / 断线 / 正在回 都进延后、不算补过；放行后照补；过期的记「延后期间过期」（v0.3.0 以前叫「让路期间过期」）；
     读回存档还在；/补回、面板写「延后 N 条（原因）」；连接判定：没动静、现问也问不通才延后
   I 补回那一轮：出错 → 不发报错、不 @（先记下来、替天使之心收口）；普通那一轮的报错照旧发；链里只剩空白字 → 不加 @、算处理过；
     「这期间已经回过就不发」在优先级 100 的钩子里判
   J 锁只包住收集：派发的时候锁是空的；正在补的时候「/补回 现在」回「正在补」；派之前再查一次（被别的路补过的那几行去掉）
   K 会话隔离：「正在回」按「发送人_群号」那个会话查；开机认出装了输出增强写一行；整个过程日志里没有号码、没有全名
+  M 「这一阵」先不补（统一做法十一.4）：重启那段翻到的、模型出错没回上的（那个会话回上了一句）、延后的放行了 —— 都不补，记进「没补」
+    （「面板设了先不补（到 16:00）」，按条数），没回上的记录拿掉（过后也不再补）；他本人又来找它也不并进去；等「正在回」那一会儿刚设上的
+    也拦得住；/补回 现在先拒（说清去哪撤销）；演习照跑、备注一句；/补回 第一行下面写临时设置；撤销以后照补；设 / 撤 / 到点各记一行日志
 测试里的号码、名字都是编的（5 位以内的数，「阿木」这类）。
 """
 
@@ -533,6 +536,72 @@ def unit(scene, peer, uid, mids, t=None, cause=""):
 
 def logs_since(mark):
     return "\n".join(m for _, m in LOG[mark:])
+
+
+async def sec_hold():
+    """M 「这一阵」先不补（十一.4）：拦在派发流水线的 _prep / _launch（兄弟插件那几道闸之前），这段的不补了"""
+    print("\n[M 「这一阵」先不补：真拦住、记进「没补」、这段的不补了；撤销以后照补]")
+    HIST.clear()
+    p, plat, pipe, clock = await plugin(ctx430())
+    m0 = len(LOG)
+    r = p.holds.add(MAIN.HOLD_KIND, MAIN.HOLD_GK, hours=2, show=MAIN.HOLD_SHOW)
+    why = p._hold_why()
+    check(r["ok"] and why.startswith("面板设了先不补（到 ") and p._hold_now() and "这一阵：面板设了先不补" in logs_since(m0),
+          "设上了：拦下时的原因「面板设了先不补（到 …）」；记一行日志", (r, why))
+    hmsg("private", "10001", "10001", "重启时问的", T0 - 300, 1501)
+    hmsg("group", "7001", "10002", "重启时群里问的", T0 - 200, 1502, at=True)
+    n, line, rec = await p._run("restart", T0 - 3600, T0 + 5)
+    check(n == 0 and not plat.committed and (rec or {}).get("skipped", {}).get(why) == 2 and f"没补：{why} 2 条" in line
+          and not p.tr.held and p.tr.tries("napcat:1501") == 0 and "napcat:1501" in p.tr.seen and "napcat:1502" in p.tr.seen,
+          "重启那段翻到的两条：都不补（不建事件、不交出去），记进「没补：面板设了先不补（到 …） 2 条」，不算补过、记成「当时处理过」", line)
+    p.tr.add_failed(F.failed_rec(unit("private", "10003", "10003", [1503]), "模型出错", time.time(), umo="napcat:FriendMessage:10003"))
+    n, line, rec = await p._run("model", T0 - 3600, time.time(), include_failed=True, only_pid="-", failed_umo="napcat:FriendMessage:10003")
+    check(n == 0 and not plat.committed and not p.tr.failed and (rec or {}).get("skipped", {}).get(why) == 1,
+          "模型出错没回上的：那个会话回上了一句也不补，记录拿掉（这段的不补了，过后也不再补）", (line, p.tr.failed))
+    p.tr.defer(F.defer_rec(unit("private", "10004", "10004", [1504]), "群管说了算：群管让它静音着", time.time(),
+                           umo="napcat:FriendMessage:10004"))
+    await p._release_deferred()
+    check(not p.tr.deferred and not plat.committed, "延后的放行了：也不补（这段的不补了），不再放回延后", p.tr.deferred)
+    p.tr.add_failed(F.failed_rec(unit("private", "10005", "10005", [1505]), "模型出错", time.time(), umo="napcat:FriendMessage:10005"))
+    ev = Ev("10005", text="人呢")
+    rq = req()
+    await p.on_message(ev)
+    await p.on_llm_req(ev, rq)
+    check(not rq.extra_user_content_parts and p.tr.failed and not p.tr.folding,
+          "他本人又来找它：之前没回上的不并进这一轮（他这一轮照常走 AstrBot）", rq.extra_user_content_parts)
+    p.tr.failed = []
+    adm = Ev("10010", text="/补回 现在", admin=True)
+    out = [x async for x in p.cmd(adm, "现在")]
+    check(out and out[0].startswith(why) and "手动补也先不补" in out[0] and "「这一阵」" in out[0] and "撤销" in out[0] and not plat.committed,
+          "/补回 现在：先拒，说清是「这一阵」设了先不补、去哪撤销", out)
+    out = [x async for x in p.cmd(Ev("10010", text="/补回 演习", admin=True), "演习")]
+    check(out and "备注：" in out[0] and f"{why}：到点前真掉线了也不补" in out[0] and not plat.committed,
+          "演习照样能跑（只读），备注一句「这段时间真掉线了也不补」", out)
+    out = [x async for x in p.cmd(Ev("10010", text="/补回", admin=True))]
+    ls = out[0].splitlines() if out else []
+    check(len(ls) > 2 and ls[0].startswith("体检：") and ls[1].startswith("临时 1 条：所有对话先不补（到 "),
+          "/补回 第一行下面写现在的临时设置（十一.6）", ls[:3])
+    # 等「正在回」那一会儿面板里刚设上的：交出去之前再看一眼
+    p.holds.undo(f"{MAIN.HOLD_KIND}|{MAIN.HOLD_GK}")
+    sk = {}
+    k, pr = await p._prep(unit("private", "10006", "10006", [1506]), sk)
+    p.holds.add(MAIN.HOLD_KIND, MAIN.HOLD_GK, hours=1, show=MAIN.HOLD_SHOW)
+    k2, why2 = await p._launch(pr.u, pr)
+    check(k == F.GO and k2 == F.SKIP and why2 == p._hold_why() and sk.get(why2) == 1 and not plat.committed,
+          "建好事件以后、交出去之前才设上的：交出去之前那一下也拦住（记进「没补」）", (k, k2, sk))
+    m1 = len(LOG)
+    r = p.holds.undo(f"{MAIN.HOLD_KIND}|{MAIN.HOLD_GK}")
+    check(r["msg"].startswith("撤销了：所有对话先不补（原来到 ") and not p._hold_why() and "这一阵：面板撤销了「先不补」" in logs_since(m1),
+          "撤销：回一句、记一行日志", r)
+    n, line, rec = await p._run("manual", T0 - 3600, time.time())
+    check(n == 0 and not plat.committed, "撤销只管之后的：先不补那段的两条当「当时处理过」，过后手动补也不补回来（这段的不补了）", line)
+    hmsg("private", "10007", "10007", "撤销以后问的", time.time() - 5, 1507)
+    n, line, rec = await p._run("napcat", T0 - 3600, time.time() + 5)
+    check(n == 1 and len(plat.committed) == 1, "撤销以后：之后该补的照常补（同一段里先不补时的那两条照旧不补）", line)
+    p.holds.add(MAIN.HOLD_KIND, MAIN.HOLD_GK, hours=1, show=MAIN.HOLD_SHOW, now=time.time() - 7200)  # 两小时前设的、一小时：早到点了
+    m2 = len(LOG)
+    check(not p._hold_now() and not p._hold_why() and "这一阵：面板设的「先不补」到点了" in logs_since(m2),
+          "到点自己恢复：读的时候清掉，记一行「到点了」", logs_since(m2)[-200:])
 
 
 async def sec_review(Ev):
@@ -1137,7 +1206,7 @@ async def main():
     check(all(x is False for x in plat.lock_seen), "派发的时候锁是空的（锁只包住「收集要补的」）", plat.lock_seen)
 
     # ═════════ H 延后 ═════════
-    print("\n[H 让路的进延后：不算补过、放行后照补、过期的记「让路期间过期」、存档里还在]")
+    print("\n[H 先放一放的进延后：不算补过、放行后照补、过期的记「延后期间过期」、存档里还在]")
     HIST.clear()
     c = ctx430()
     ga, alive = GroupAdmin(), Alive()
@@ -1166,7 +1235,7 @@ async def main():
     m = len(LOG)
     await p._release_deferred()
     t = logs_since(m)
-    check(len(plat.committed) == 1 and not p.tr.deferred and p.tr.tries("napcat:921") == 1 and "延后的补回（让路结束）：补了 1 个对话" in t,
+    check(len(plat.committed) == 1 and not p.tr.deferred and p.tr.tries("napcat:921") == 1 and "延后的补回（放行了）：补了 1 个对话" in t,
           "解除了：心跳重问时放行，照补（进了模型才算补过）", t[-400:])
     info = plat.committed[0][1].get_extra(MAIN.EXTRA)
     check(info["cause"] == "restart" and info["from"] == T0 - 3600 and info["lines"][0][1] == "静音的时候找你"
@@ -1178,14 +1247,14 @@ async def main():
     m = len(LOG)
     await p._release_deferred()
     check(not p.tr.deferred and "它后来回过了 1 条" in logs_since(m) and p.tr.tries("napcat:925") == 0,
-          "让路期间它已经回过他了：放行时不补（记「它后来回过了」）", logs_since(m)[-300:])
+          "延后期间它已经回过他了：放行时不补（记「它后来回过了」）", logs_since(m)[-300:])
     p.tr.defer(F.defer_rec(unit("group", "7003", "10006", [931], t=time.time() - 3 * 3600), "群管说了算：群管让它静音着", time.time() - 3 * 3600,
                            umo="napcat:GroupMessage:7003", kind="restart"))
     m = len(LOG)
     await p._release_deferred()
     t = logs_since(m)
-    check(not p.tr.deferred and "让路期间过期 1 条" in t and p.tr.tries("napcat:931") == 0,
-          "让路期间超过了「最长补多久」（按原消息的时间算）：记「让路期间过期」，不补了", t[-300:])
+    check(not p.tr.deferred and "延后期间过期 1 条" in t and p.tr.tries("napcat:931") == 0,
+          "延后期间超过了「最长补多久」（按原消息的时间算）：记「延后期间过期」，不补了", t[-300:])
     plat.committed.clear()
     alive.q = {"on": True, "span": "01:00-07:00", "at_too": True}
     hmsg("group", "7004", "10007", "夜里找你", time.time() - 120, 941, at=True)
@@ -1395,6 +1464,7 @@ async def main():
     m = len(LOG)
     await p.on_loaded()
     check("装了输出增强 outputpro" in logs_since(m) and "抱歉" in logs_since(m), "开机认出装了输出增强：写一行它会怎么影响补回、去哪儿改", logs_since(m)[-300:])
+    await sec_hold()
     t = "\n".join(m for _, m in LOG)
     raw = re.findall(r"\d{5,}", t)
     leaked = [u for u in NAMES if u in t] + [nm for nm in NAMES.values() if nm in t]

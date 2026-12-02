@@ -7,12 +7,17 @@
 条数（这一次一共补了几个对话、没补的各类原因几条）照写全部的：只有数，没有人。
 Masker（fishkit）由 main.py 当参数传进来（这里不 import fishkit）。
 
-面板（B9：catchup-16 + 统一做法四；main.py 只取数，怎么拼都在这里，单测直接测）：
+面板（B9：catchup-16 + 统一做法四；v0.3.0 起页面是 9 个插件共用的外壳 views/panel/fishkit_panel.js（统一做法十.2），
+main.py 只取数，怎么拼都在这里，单测直接测）：
   panel_state    state 接口（GET，便宜，15 秒轮询）：snapshot（老的那几个键一个不少：outages[].kind、hooked、failed… e2e / 老单测在读）
-                 + 顶栏（版本、AstrBot 版本、总开关）、体检条、今天的卡片、能力卡（协议端自检 + 能力行）、演习还剩几次、页脚
-  doctor_view    doctor 接口：B8 体检的三.2 结构 +「哪里不对」表；时间戳换成「13:40」（JSON 里没有 5 位以上的数字）
-  spend_view     spend 接口（四.5）：默认不额外调模型；补回那一轮（对话模型）的轮数、token 今天 / 7 天 / 30 天；不调模型的几样单列
-  parse_action   action 接口（四.6）：op 白名单 run / drill / recheck / reveal，参数检查；不认识的回一句人话
+                 + 顶栏（版本、AstrBot 版本、总开关）、状态块第二行的数（brief：今天补了几次、等着补的几个）、
+                 「最有用的那一块」（recent：最近补回的几条）、最近一次掉线、协议端自检那几行、演习还剩几次
+  doctor_view    doctor 接口：体检的三.2 结构（十.1：五级、headline、peers、要处理 / 建议带 faq）；时间戳换成「13:40」（JSON 里没有 5 位以上的数字）
+  spend_view     spend 接口（十.2 的「花了多少」四列）：默认不额外调模型（brief.off）；补回那一轮（对话模型）的次数、token 今天 / 近 7 天；
+                 不调模型的几样（演习、贴表情、私聊通知管理员）写在表下面的小字里
+  parse_action   action 接口（四.6 / 十一）：op 白名单 run / drill / recheck / reveal / set_conf / conf_ack / hold / unhold，
+                 参数检查；不认识的回一句人话
+  holds_panel    「这一阵」（十一.4）：fishkit Holds.view() 去掉时间戳、还剩多久写成分钟
 打码（四.4）：人 / 群一律给 Masker.panel_item 的编号（人#xxxx / 群#xxxx）和 ref（12 个字母，面板「显示完整号码」的 reveal 认它），
 名字只留首字；原话、原因里出现的群友名字也换成首字（name_rx）；full=True（面板开了「显示完整号码」）才在同一条里加
 raw_id / raw_name / raw_where（原号、全名）。最后整份过一遍 safe：字符串里 5 位以上的数字 →「[号]」、≥ 1 万的数写成「1.2万」，
@@ -28,6 +33,7 @@ from .notes import (KIND_NAME, ago, defer_counts, gap_text, hhmm, mask_where, no
                     status_text, unit_where, where_of)
 
 PREVIEW_PANEL = 60  # 面板里原话、原因最多几个字
+OFF_NOTE = "（「开启 鱼力max · 掉线补回」关着：不补）"  # 十一.1：不写「总开关」，写配置页上真有的项名
 
 
 # ───────── 谁能看到什么 ─────────
@@ -229,7 +235,7 @@ def log_boot(version, on, prev, clean, boot, gap, prev_text, restored=False):
         why = f"：上次活着是 {prev_text}（中间空了 {gap_text(gap)}{'' if clean else '，上次没正常关'}）→ QQ 连上以后看看有没有要补的"
     else:
         why = f"：上次正常关、中间只空了 {gap_text(gap)}（热重载 / 改配置 / 秒重启）→ 不跑开机补回"
-    return f"v{version} 已启用{'' if on else '（总开关关着：不补）'}{why}"
+    return f"v{version} 已启用{'' if on else OFF_NOTE}{why}"
 
 
 def log_rec(r, tail, m):
@@ -358,10 +364,11 @@ def log_owed_gone(e, why, m, now=None, tz=None):
 
 
 # ───────── B7：私聊通知管理员（catchup-21）─────────
-def notify_text(rec, m, now=None, tz=None, *, span=0.0, back=None):
+def notify_text(rec, m, now=None, tz=None, *, span=0.0, back=None, off_where=""):
     """掉线后私聊给 AstrBot 管理员的那一条（固定格式、打码、不带原话、不列人）：
     「鱼力max · 掉线补回：AstrBot 重启，掉线 3 小时（10:02–13:07）」/「补了 3 个对话」/「没补：太久以前 2 条…」/「延后：…」/
-    「贴了表情 N 个」/ 备注（「群#k3fa 拿不到聊天记录」）/ 怎么看明细。span：掉线多久（秒）；back：它恢复的那一刻（不给用记录里的 to）"""
+    「贴了表情 N 个」/ 备注（「群#k3fa 拿不到聊天记录」）/ 怎么看明细 / 不想收去哪关（off_where：main.py 用 fishkit 的位置表给）。
+    span：掉线多久（秒）；back：它恢复的那一刻（不给用记录里的 to）"""
     rec = rec if isinstance(rec, dict) else {}
     kind = rec.get("kind")
     head = f"鱼力max · 掉线补回：{KIND_NAME.get(kind, kind)}"
@@ -384,6 +391,8 @@ def notify_text(rec, m, now=None, tz=None, *, span=0.0, back=None):
     if note:
         out.append(note)
     out.append("明细：私聊发 /补回（这条是「掉线后私聊告诉管理员」开着才发的，30 分钟最多 1 条）")
+    if off_where:  # 排查表 catchup 18：说清在哪关（这一项在「显示高级项」里）；跟体检「改：」一样的写法
+        out.append(f"不想收：{off_where}" + ("→ 关掉" if str(off_where).endswith(("」", "）")) else " → 关掉"))
     return "\n".join(out)
 
 
@@ -557,19 +566,22 @@ def snapshot(tr, conf, now, tz, version, on, m, *, napcat=None, hooked=False, fu
 # ═════════ 面板（B9：catchup-16 + 统一做法四）═════════
 PLUGIN = "astrbot_plugin_fatfish_catchup"
 NAME = "鱼力max · 掉线补回"
-OPS = ("run", "drill", "recheck", "reveal")  # 面板 POST action 认的操作（别的回「不认识的操作」）；单独补 / 放弃某一条、预览：复核砍掉了
+# 面板 POST action 认的操作（别的回「不认识的操作」）；单独补 / 放弃某一条、预览：复核砍掉了。
+# 十一（v0.3.0 第二步）：set_conf / conf_ack（面板就地改白名单里的配置，fishkit ConfEdit）、hold / unhold（「这一阵」先不补，fishkit Holds）
+OPS = ("run", "drill", "recheck", "reveal", "set_conf", "conf_ack", "hold", "unhold")
 FULL_TTL = 300  # 「显示完整号码」开着多久自动关（秒；页面计时）
 FULL_RELOG = FULL_TTL + 60  # 上一次带 full=1 的请求过去这么久了，再来一次算「又打开了」（记一条不带号码的日志）
 RECHECK_EVERY = 10  # 面板「重新检查」最快几秒真重查一次（更快的给上一次的结果）
-SPEND_DAYS = 30
-LEDGER_KEEP = 35  # 账本留几天（fishkit CostLedger 的 keep_days 默认）
+SPEND_DAYS = 7  # 「花了多少」看近几天（十.2：近 7 天次数）
 FEATURE = "replay"  # 账本里补回那一轮记在这个名字下（跟 core/fk.py 的 LEDGER_FEATURE 一样；这里不 import 它：它会顺带导入 fishkit）
 FOOTER = "号码和群名默认打码；面板只给 AstrBot 管理员看"
-NO_EXTRA = "默认不额外调模型（补回用对话模型回本来就该回的那句）"
-SPEND_COLS = ("用途", "用哪个模型", "今天次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算花费", "7 天", "30 天", "失败 / 熔断")
-REPLAY_USE = "补回那一轮（交给对话模型回）"
+SPEND_NOTE = ("补回那一轮是这个会话的对话模型回本来就该回的那句，跟在线时回一句一样（WebUI 左侧「数据与日志」→「统计」里也算着）："
+              "这里单拎出来给你看，不设上限。")
+REPLAY_USE = "补回那一轮"
 CHAT_MODEL = "这个会话的对话模型（跟在线时回一句一样）"
-NO_PRICE = "—（本插件没有价格项：只显示 token）"
+AFTER_REPLAY = "不设上限：补的是本来就该回的那句；一次最多补「一次最多补几个对话」个对话、每个对话最多带「每个对话最多带几条」条"
+NO_PRICE = "本插件没有价格项、不估钱（价钱看你的对话模型）；数据是每天一条汇总，只有数字、没有原话"
+RECENT_MAX = 8  # 「最近补回的」最多列几条
 DRILL_DEFAULT = 30  # 演习默认看最近几分钟（跟 core/checkup.py 的 DRILL_DEFAULT 一样）
 _LONG = re.compile(r"\d{5,}")
 _WS = re.compile(r"\s+")
@@ -714,23 +726,7 @@ def _party(r, m, full=False):
     return {"who": person(m, uid, r.get("name"), full), "g": group(m, r.get("peer"), full) if scene == "group" else None}
 
 
-# ───────── 顶栏、体检条、今天 ─────────
-def doctor_bar(summary, first=None):
-    """体检汇总（{error, warn, ok, skip}；还没查过 = None）+ 排在最前的那一项 → 体检条 {"level": error / warn / ok / unknown, "text"}：
-    有错误红条「1 项错误：……（点开看）」、只有警告黄条、全过绿条「体检全过」"""
-    s = summary if isinstance(summary, dict) else None
-    if not s or "error" not in s:
-        return {"level": "unknown", "text": "体检还没跑完（点开看）"}
-    e, w, k = _int(s.get("error")), _int(s.get("warn")), _int(s.get("skip"))
-    top = first if isinstance(first, dict) else {}
-    title = scrub(str(top.get("title") or ""))[:40] if top.get("status") in ("error", "warn") else ""
-    if e:
-        return {"level": "error", "text": f"{e} 项错误" + (f"、{w} 项警告" if w else "") + (f"：{title}" if title else "") + "（点开看）"}
-    if w:
-        return {"level": "warn", "text": f"{w} 项警告" + (f"：{title}" if title else "") + "（点开看）"}
-    return {"level": "ok", "text": "体检全过" + (f"（{k} 项查不了，不算问题）" if k else "")}
-
-
+# ───────── 状态块第二行、「最近补回的」（十.2）─────────
 def last_outage(tr):
     """最近一次掉线（AstrBot 重启 / QQ 断开又连上；手动补、模型出错、延后放行的不算）→ 记录 / None"""
     for o in reversed(list(getattr(tr, "outages", None) or [])):
@@ -739,42 +735,50 @@ def last_outage(tr):
     return None
 
 
-def today_cards(tr, now, tz, *, replays=None, hooked=False, probes=(), inflight=0):
-    """总览「今天」的几张卡片：今天补回 N 轮（对话模型；账本 replay 那一行）、待补 / 延后 / 欠着、最近一次掉线、断线识别。只有字和数"""
+def brief_of(tr, *, replays=None, inflight=0):
+    """状态块第二行的两个数（十.2：「今天补了 1 次 · 等着补的 0 个」）+ 等着补的分开几样：
+    replays：账本 replay 那一行今天的（calls = 补回那一轮几次）；等着补的 = 模型出错没回上的（按对话算）+ 延后的 + 欠着的"""
     rp = replays if isinstance(replays, dict) else {}
-    n = _int(rp.get("calls"))
-    tok = _int(rp.get("in")) + _int(rp.get("hit")) + _int(rp.get("out"))
-    small = (f"{kilo(tok)} token" + ("（含估算）" if _int(rp.get("est")) else "") + (f" · 没回上 {count(rp.get('fail'))} 轮" if _int(rp.get("fail")) else "")
-             if n else "今天还没补过")
     failed = [r for r in getattr(tr, "failed", None) or [] if isinstance(r, dict)]
     dq = [d for d in getattr(tr, "deferred", None) or [] if isinstance(d, dict)]
     owed = [e for e in getattr(tr, "owed", None) or [] if isinstance(e, dict)]
+    f_units = {str(r.get("unit") or r.get("umo") or i) for i, r in enumerate(failed)}
     n_def = sum(len(d.get("lines") or []) or 1 for d in dq)
-    qs = f"模型出错等着补 {len(failed)} 条 · 延后 {n_def} 条 · 欠着 {len(owed)} 笔"
-    if inflight:
-        qs += f" · 正在补 {count(inflight)} 个对话"
+    bits = [x for x in (f"模型出错没回上 {len(failed)} 条" if failed else "", f"延后 {n_def} 条" if dq else "",
+                        f"欠着 {len(owed)} 笔" if owed else "", f"正在补 {count(inflight)} 个对话" if _int(inflight) else "") if x]
+    return {"replays": _int(rp.get("calls")), "pending": len(f_units) + len(dq) + len(owed),
+            "failed": len(failed), "deferred": n_def, "owed": len(owed), "inflight": _int(inflight), "pending_text": " · ".join(bits)}
+
+
+def recent_of(tr, now, tz, m, full=False, limit=RECENT_MAX):
+    """「最有用的那一块」：最近补回的几条（新的在前）→ [{t_text, ago, kind, kind_name, where, n, end, who, g, raw_where}]：
+    每次掉线 / 手动补 / 模型出错补的那几个对话（units，这一次交出去了的），每个对话一行；结局（发出 / 被清空 / 出错…）照写"""
+    out = []
+    for o in reversed(list(getattr(tr, "outages", None) or [])):
+        if not isinstance(o, dict):
+            continue
+        at = o.get("at") or now
+        for u in [x for x in (o.get("units") or []) if isinstance(x, dict)]:
+            x = _unit_panel(u, m, full)
+            x.update(t_text=hhmm(at, now, tz), ago=_t_ago(at, now), kind=o.get("kind"), kind_name=KIND_NAME.get(o.get("kind"), o.get("kind")))
+            out.append(x)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def last_text(tr, now, tz):
+    """最近一次掉线一句话（「AstrBot 重启 · 14:02 补的 · 掉线 3 小时 · 补了 2 个对话」）；没掉过线 →「还没掉过线（装上以后…）」"""
     o = last_outage(tr)
-    if o:
-        f, t = _f(o.get("from")), _f(o.get("to"))
-        bits = [f"{hhmm(o.get('at') or now, now, tz)} 补的"]
-        if f and t > f:
-            bits.append(f"掉线 {span_text(t - f)}")
-        bits.append(f"补了 {len([u for u in o.get('units') or [] if isinstance(u, dict)])} 个对话")
-        last = {"text": KIND_NAME.get(o.get("kind"), str(o.get("kind"))), "small": " · ".join(bits), "kind": o.get("kind")}
-    else:
+    if not o:
         inst = hhmm(tr.installed, now, tz) if getattr(tr, "installed", 0) else ""
-        last = {"text": "还没掉过线", "small": "装上以后" + (f"（{inst}）" if inst else "") + "没遇到过重启 / QQ 断开", "kind": ""}
-    pl = [str(p) for p in probes or () if p]
-    if hooked:
-        meta = {"ok": True, "text": "认得出", "small": pl[0] if pl else "挂上了 NapCat 的元事件；协议端自检在 QQ 连上以后自动跑一次"}
-    else:
-        meta = {"ok": False, "text": "没挂上", "small": "挂不上 aiocqhttp 的元事件：NapCat 断开又连上认不出，只能靠重启时的心跳认掉线"}
-    return {
-        "replays": {"n": n, "text": f"{count(n)} 轮", "small": small},
-        "queue": {"failed": len(failed), "deferred": n_def, "owed": len(owed), "text": f"{len(failed)} / {n_def} / {len(owed)}", "small": qs},
-        "last": last,
-        "meta": meta,
-    }
+        return "还没掉过线：装上以后" + (f"（{inst}）" if inst else "") + "没遇到过重启 / QQ 断开"
+    f, t = _f(o.get("from")), _f(o.get("to"))
+    bits = [KIND_NAME.get(o.get("kind"), str(o.get("kind"))), f"{hhmm(o.get('at') or now, now, tz)} 补的"]
+    if f and t > f:
+        bits.append(f"掉线 {span_text(t - f)}")
+    bits.append(f"补了 {len([u for u in o.get('units') or [] if isinstance(u, dict)])} 个对话")
+    return " · ".join(bits)
 
 
 def drill_info(used, cap, max_age_min):
@@ -784,35 +788,52 @@ def drill_info(used, cap, max_age_min):
             "max_text": f"最多看「最长补多久以前的」那么久（{span_text(mx * 60)}）"}
 
 
+def holds_panel(v):
+    """fishkit Holds.view() → 面板「这一阵」的那几行（十一.4）：去掉 until / at 这两个时间戳（JSON 里不出现 5 位以上的数字），
+    还剩多久写成分钟（left_min：页面乘 60 交给外壳的 P.until）→ {"rows": [{id, kind, what, where, show, gk, until_text, left_min, by, undo}], "n"}"""
+    rows = []
+    for r in (v or {}).get("rows") or () if isinstance(v, dict) else ():
+        if not isinstance(r, dict):
+            continue
+        x = {k: r.get(k) for k in ("id", "kind", "what", "where", "show", "gk", "until_text", "by", "undo") if k in r}
+        x["left_min"] = max(0, -(-_int(r.get("left")) // 60))  # 往上取整：还剩 30 秒也写「还有 1 分」，不写成 0
+        rows.append(x)
+    return {"rows": rows, "n": len(rows)}
+
+
 def panel_state(tr, conf, now, tz, version, on, m, *, astrbot="", napcat=None, hooked=False, full=False, running=False,
-                checkup=None, checkup_line="", first=None, probes=(), caps_rows=(), replays=None, inflight=0, drill=None, last=None):
+                checkup=None, probes=(), replays=None, inflight=0, drill=None, last=None, holds=None, hold=None, conf_overridden=None):
     """面板 state 接口（GET，便宜，轮询用）：snapshot 的老键一个不少（e2e G 段读 outages[].kind、hooked；老单测读 failed / deferred /
-    owed / status / config / checkup / selftest…）+ 顶栏（plugin / name / version / astrbot / on）、体检条（doctor_bar）、今天（today）、
-    能力卡（caps：协议端自检那几行 + 能力行）、演习（drill）、在途几个（inflight）、页脚（footer）；last：上一次手动补的回执（打码）。
-    最后整份过 safe（默认没有 5 位以上的数字；raw_ 开头的原样）"""
+    owed / status / config / checkup / selftest…）+ 顶栏（plugin / name / version / astrbot / on / enabled）、状态块第二行的数（brief）、
+    「最近补回的」（recent）、最近一次掉线（last_outage）、协议端自检那几行（selftest）、演习（drill）、在途几个（inflight）、页脚（footer）；
+    last：上一次手动补的回执（打码；同一句也放进 msg，面板外壳拿它弹一句）。
+    十一（v0.3.0 第二步）：holds（「这一阵」现在临时生效的：fishkit Holds.view() 过一遍 holds_panel）、hold（「先不补」开着没有：
+    {"on", "why", "until_text"}，面板「手动补一次」灰着说原因）、conf_overridden（fishkit ConfEdit.overridden()：面板改过、又被开着的配置弹窗
+    盖回去的，外壳顶上挂一条）。最后整份过 safe（默认没有 5 位以上的数字；raw_ 开头的原样）"""
     snap = snapshot(tr, conf, now, tz, version, on, m, napcat=napcat, hooked=hooked, full=full, running=running)
     pl = [scrub(p) for p in probes or () if p]
     snap.update(
         plugin=PLUGIN, name=NAME, astrbot=str(astrbot or ""), on=bool(on),
-        checkup=dict(checkup) if isinstance(checkup, dict) else None, checkup_line=str(checkup_line or ""),
-        doctor_bar=doctor_bar(checkup, first), selftest=pl,
-        today=today_cards(tr, now, tz, replays=replays, hooked=hooked, probes=pl, inflight=inflight),
-        caps={"probes": pl, "rows": [{"id": str(r.get("id") or ""), "title": str(r.get("title") or ""), "ok": bool(r.get("ok")),
-                                       "now": str(r.get("now") or "")} for r in caps_rows or () if isinstance(r, dict)]},
-        inflight=_int(inflight), drill=dict(drill) if isinstance(drill, dict) else None, footer=FOOTER,
+        checkup=dict(checkup) if isinstance(checkup, dict) else None, selftest=pl,
+        brief=brief_of(tr, replays=replays, inflight=inflight), recent=recent_of(tr, now, tz, m, full),
+        last_outage=last_text(tr, now, tz), inflight=_int(inflight), drill=dict(drill) if isinstance(drill, dict) else None,
+        footer=FOOTER, holds=holds_panel(holds), hold=dict(hold) if isinstance(hold, dict) else {"on": False, "why": "", "until_text": ""},
+        conf_overridden=[{k: v for k, v in c.items() if k != "at"} for c in conf_overridden or () if isinstance(c, dict)],
     )
     if last:
         snap["last"] = str(last)
+        snap["msg"] = str(last)
     return safe(snap)
 
 
 # ───────── doctor ─────────
-STATUS_ORDER = {"error": 0, "warn": 1, "skip": 2, "ok": 3}  # 错误 → 警告 → 查不了 → 正常（跟 core/checkup.py 的 ORDER 一样）
+STATUS_ORDER = {"error": 0, "warn": 1, "info": 2, "ok": 3, "skip": 4}  # 要处理 → 建议 → 提示 → 正常 → 查不了（跟 core/checkup.py 的 ORDER 一样）
 
 
-def doctor_view(rep, faq=(), now=None, tz=None):
-    """doctor 接口：B8 的三.2 结构（items 按 错误 → 警告 → 查不了 → 正常 排）+「哪里不对」表（faq）；
-    at（时间戳）换成 at_text「13:40」、ago「3 分钟前」（JSON 里没有 5 位以上的数字）。整份过 safe"""
+def doctor_view(rep, now=None, tz=None):
+    """doctor 接口（十.1、十.2）：体检的三.2 结构（items 按 要处理 → 建议 → 提示 → 正常 → 查不了 排；summary 五级、headline、peers、
+    要处理 / 建议的项带 faq —— 都是 core/checkup.py report 给的）；at（时间戳）换成 at_text「13:40」、ago「3 分钟前」（JSON 里没有
+    5 位以上的数字）。整份过 safe"""
     rep = dict(rep) if isinstance(rep, dict) else {}
     at = rep.pop("at", None)
     now = _num(now) if now is not None else _num(at)
@@ -822,7 +843,6 @@ def doctor_view(rep, faq=(), now=None, tz=None):
     if _num(at):
         rep["at_text"] = hhmm(at, now, tz)
         rep["ago"] = _t_ago(at, now or at)
-    rep["faq"] = list(faq or [])
     return safe(rep)
 
 
@@ -849,41 +869,22 @@ def total(days, keys, feature=FEATURE):
     return out
 
 
-def _window(t):
-    if not t["calls"] and not t["fail"]:
-        return "没补过"
-    s = f"{count(t['calls'])} 轮 · {kilo(t['in'] + t['hit'] + t['out'])} token"
-    if t["est"]:
-        s += "（含估算）"
-    if t["fail"]:
-        s += f" · 没回上 {count(t['fail'])} 轮"
-    return s
-
-
-def _free_row(use, model, today, after, *, d7="—（只记今天的次数）"):
-    return {"use": use, "model": model, "today": today, "tokens": "—", "usd": "—（不花钱）", "d7": d7, "d30": "—", "fail": "—",
-            "after": after, "free": True}
-
-
-def spend_view(days, today, *, feature=FEATURE, quota=None, where=None, now=None):
-    """花费页（四.5）。days：账本最近几天 {哪天: CostLedger.stats(day=…)}；today：今天（AstrBot 的时区）；
-    quota：不调模型的那几样今天用了几次 {"drill": (用了, 上限), "react": (用了, 上限, 开没开), "notify": (用了, 上限, 开没开)}；
-    where：{配置键: 去哪改}。本插件不额外调模型：补回那一轮是对话模型回本来就该回的那句（只记数给人看，不设上限、不熔断）；
-    没有价格项 → 只显示 token。整份过 safe"""
+def spend_view(days, today, *, feature=FEATURE, quota=None):
+    """「花了多少（细账）」（十.2：用途 | 今天 次数 / 上限 | 今天 token | 近 7 天次数）。days：账本最近几天 {哪天: CostLedger.stats(day=…)}；
+    today：今天（AstrBot 的时区）；quota：不调模型的那几样今天用了几次 {"drill": (用了, 上限), "react": (用了, 上限, 开没开),
+    "notify": (用了, 上限, 开没开)}。本插件不额外调模型：补回那一轮是对话模型回本来就该回的那句（只记数给人看，不设上限）→
+    brief.off（状态块写「默认不额外调模型」）；没有价格项 → 不估钱。整份过 safe"""
     days = days if isinstance(days, dict) else {}
     q = quota if isinstance(quota, dict) else {}
-    where = where if isinstance(where, dict) else {}
     t = total(days, [str(today)], feature)
-    w7, w30 = total(days, last_days(today, 7), feature), total(days, last_days(today, SPEND_DAYS), feature)
+    w7 = total(days, last_days(today, 7), feature)
     tok_t = t["in"] + t["hit"] + t["out"]
+    today_text = f"{count(t['calls'])} 次 / 不设上限"
+    if t["fail"]:
+        today_text += f"（没回上 {count(t['fail'])} 次）"
     replay = {
-        "use": REPLAY_USE, "model": CHAT_MODEL,
-        "today": f"{count(t['calls'])} 轮 / 不设上限（本来就该回的那句）",
-        "tokens": f"{kilo(t['in'])} / {kilo(t['hit'])} / {kilo(t['out'])}" + ("（含估算）" if t["est"] else ""),
-        "usd": NO_PRICE, "d7": _window(w7), "d30": _window(w30),
-        "fail": f"没回上 {count(t['fail'])} 轮；不熔断（模型出错的，那个会话回上了一句再补）",
-        "after": "不设上限：补的是本来就该回的那句；一次最多补「一次最多补几个对话」个对话、每个对话最多带「每个对话最多带几条」条",
-        "free": False,
+        "use": REPLAY_USE, "model": CHAT_MODEL, "today_text": today_text, "paused": "",
+        "tokens_text": kilo(tok_t) + ("（含估算）" if t["est"] else ""), "d7_text": f"{count(w7['calls'])} 次", "after_cap": AFTER_REPLAY,
     }
 
     def q3(k):
@@ -894,38 +895,53 @@ def spend_view(days, today, *, feature=FEATURE, quota=None, where=None, now=None
     du, dc, _ = q3("drill")
     ru, rc, ron = q3("react")
     nu, nc, non = q3("notify")
-    rows = [
-        replay,
-        _free_row("演习（只读空跑：不补、不发消息）", "不调模型", f"{count(du)} / {count(dc)}", "到上限以后：今天不能再演习（真掉线了照常补）"),
-        _free_row("没补的贴个表情（QQ 接口）", "不调模型（NapCat 的 set_msg_emoji_like）", f"{count(ru)} / {count(rc)}" if ron else "关着（默认）",
-                  "到上限以后：今天不再贴（补回照常）"),
-        _free_row("掉线后私聊告诉管理员（QQ 接口）", "不调模型", f"{count(nu)} / {count(nc)}" if non else "关着（默认）",
-                  "到上限以后：今天不再私聊说（/补回、面板照样能看）"),
-    ]
-    sub = (f"今天补了 {count(t['calls'])} 轮，{kilo(tok_t)} token" + ("（含估算）" if t["est"] else "")
-           + "：这是对话模型回本来就该回的那句，跟在线时回一句一样，只记数给你看" if t["calls"] else "今天还没补过（补回那一轮才记账：次数和 token）")
+    free = (f"不调模型的几样今天：演习 {count(du)} / {count(dc)} 次；没补的贴个表情 " + (f"{count(ru)} / {count(rc)} 个" if ron else "关着（默认）")
+            + "；掉线后私聊告诉管理员 " + (f"{count(nu)} / {count(nc)} 条" if non else "关着（默认）"))
     return safe({
-        "cols": list(SPEND_COLS), "head": NO_EXTRA, "sub": sub, "priced": False, "rows": rows,
-        "optional": "可选功能里会额外调模型的：没有（演习、贴表情、私聊通知管理员都不调模型）",
-        "note": f"数据：账本每天一条汇总、留 {LEDGER_KEEP} 天，只有数字、没有原话（state.json 的 ledger 那一节）。"
-                "本插件没有价格项：估算花费不算，只显示 token（价钱看你的对话模型）。",
-        "where": [{"what": what, "where": str(where.get(k) or "")} for k, what in (
-            ("max_convs", "一次最多补几个对话"), ("max_lines", "每个对话最多带几条"), ("model_fail", "模型出错没回上的要不要补"),
-            ("max_age_min", "最长补多久以前的"), ("react_skipped", "没补的贴个表情"), ("notify_admin", "掉线后私聊告诉管理员"),
-        ) if where.get(k)],
+        "brief": {"calls": 0, "cap": 0, "money": "", "off": True},
+        "note": SPEND_NOTE, "rows": [replay], "money": "", "notes": [free, NO_PRICE],
     })
 
 
 # ───────── action（四.6）─────────
+def _short_str(v, n=64):
+    """面板带来的键名 / id：要是一段不长的字（别的一律当没给）"""
+    return v.strip()[:n] if isinstance(v, str) else ""
+
+
 def parse_action(body):
-    """面板 POST 来的 {op, ...} → {"op", "full", "minutes"(drill), "refs"(reveal)} 或 {"error": 一句人话}。
-    op 只认 OPS：run（手动补一次）、drill（演习，minutes 可不给 = 30）、recheck（重新体检）、reveal（显示完整号码：refs 是编号的列表）"""
+    """面板 POST 来的 {op, ...} → {"op", "full", "minutes"(drill), "refs"(reveal), "key" / "value"(set_conf), "key"(conf_ack),
+    "kind" / "hours" / "until"(hold), "id"(unhold)} 或 {"error": 一句人话}。
+    op 只认 OPS：run（手动补一次）、drill（演习，minutes 可不给 = 30）、recheck（重新体检）、reveal（显示完整号码：refs 是编号的列表）、
+    set_conf（{key, value}：值只收开关 / 数 / 字，别的回「这一项不能这样改」；白名单、范围由 fishkit ConfEdit 再判）、conf_ack（{key}）、
+    hold（{kind, hours | until: "morning"}；只有全局：scope 不看）、unhold（{id}）"""
     if not isinstance(body, dict):
         return {"error": "参数不对（要一个 JSON 对象）"}
     op = str(body.get("op") or "").strip()
     if op not in OPS:
         return {"error": "不认识的操作"}
     out = {"op": op, "full": truthy(body.get("full"))}
+    if op in ("set_conf", "conf_ack"):
+        key = _short_str(body.get("key"))
+        if not key:
+            return {"error": "没说改哪一项"}
+        out["key"] = key
+        if op == "set_conf":
+            val = body.get("value")
+            if val is None or isinstance(val, (dict, list, tuple, set)):
+                return {"error": "这一项不能这样改：值要是开 / 关、一个数或者一段字"}
+            out["value"] = val
+    if op == "hold":
+        out["kind"] = _short_str(body.get("kind"), 24)
+        hours, until = body.get("hours"), body.get("until")
+        if isinstance(hours, (dict, list, tuple, set)) or isinstance(until, (dict, list, tuple, set)):
+            return {"error": "时长看不懂：选几小时，或者「到明早 8 点」"}
+        out["hours"], out["until"] = hours, (str(until).strip()[:12] if until is not None else None)
+    if op == "unhold":
+        hid = _short_str(body.get("id"))
+        if not hid:
+            return {"error": "没说撤销哪一条（刷新一下页面再试）"}
+        out["id"] = hid
     if op == "drill":
         mins = body.get("minutes")
         if isinstance(mins, (dict, list, tuple, set)):

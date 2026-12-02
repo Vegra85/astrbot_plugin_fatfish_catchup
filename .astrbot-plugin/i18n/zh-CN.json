@@ -2,13 +2,13 @@
   "views": {
     "panel": {
       "title": "掉线补回面板",
-      "description": "体检、补回情况、花费、哪里不对"
+      "description": "现在的状态、这一阵先不补、最近补回的几条、体检明细"
     }
   },
   "pages": {
     "panel": {
       "title": "掉线补回面板",
-      "description": "体检、补回情况、花费、哪里不对"
+      "description": "现在的状态、这一阵先不补、最近补回的几条、体检明细"
     }
   }
 }

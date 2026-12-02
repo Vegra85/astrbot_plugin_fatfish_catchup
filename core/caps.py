@@ -323,13 +323,14 @@ def b7_rows(conf, *, admins=0, react_dead=False, groupadmin=False, aiguard=False
     if c.get("notify_admin"):
         rows.append(_row("caps.notify", "掉线后私聊告诉管理员", admins > 0,
                          f"开着：私聊 {admins} 个管理员（得是它的 QQ 好友；不是好友 QQ 会拒收，这时只记一条日志）" if admins > 0
-                         else "开着，但 AstrBot 的 admins_id 里没有数字 QQ（默认是 astrbot）→ 不发；去 AstrBot 配置里填管理员的 QQ 号"))
+                         else "开着，但 AstrBot 的「管理员 ID」里没有数字 QQ（默认是 astrbot）→ 不发；"
+                              "去 WebUI 左侧「配置文件」→ 访问控制 → 管理员 →「管理员 ID」填管理员的 QQ 号"))
     else:
         rows.append(_row("caps.notify", "掉线后私聊告诉管理员", True, "关着"))
     if c.get("react_skipped"):
         rows.append(_row("caps.react", "没补的贴个表情", not react_dead,
                          "开着：用 NapCat 的 set_msg_emoji_like（别的协议端没有这个接口：报一次错这次运行就不再贴）" if not react_dead
-                         else "开着，但这次运行里接口报过错（多半不是 NapCat）→ 不再贴，重启插件再试"))
+                         else "开着，但这次运行里接口报过错（多半不是 NapCat）→ 不再贴，重载插件（卡片底部的刷新图标）以后再试"))
     else:
         rows.append(_row("caps.react", "没补的贴个表情", True, "关着"))
     return rows
